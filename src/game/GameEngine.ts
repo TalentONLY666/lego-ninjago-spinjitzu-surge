@@ -1,0 +1,1421 @@
+import * as THREE from 'three';
+import {
+  BOSSES,
+  COMBO_DECAY_SEC,
+  DIFFICULTY_MODIFIERS,
+  META_TALENTS,
+  NINJAS,
+  ZONES,
+} from './config';
+import { SoundEngine } from './audio/soundEngine';
+import { CombatSystem } from './combat/skills';
+import { SupportSystem } from './combat/supports';
+import { EnemyManager } from './enemies/enemyManager';
+import { WaveSpawner } from './enemies/spawner';
+import { InputManager } from './input/inputManager';
+import {
+  createLegoEnemyMesh,
+  createLegoNinjaMesh,
+  createLegoSupportMesh,
+  disposeMinifigCaches,
+  type LegoCharacterRig,
+  type LegoEnemyRig,
+} from './lego/minifig';
+import { LegoFxSystem } from './lego/particles';
+import { disposeLegoTextures } from './lego/textures';
+import { StorageManager } from './storage';
+import type {
+  CombatCallbacks,
+  DamageNumberEvent,
+  DifficultyId,
+  ElementType,
+  EnemyKind,
+  EnemyState,
+  FacilityState,
+  GameMode,
+  GamePhase,
+  GameSettings,
+  HudSnapshot,
+  MetaSaveData,
+  NinjaId,
+  PickupItem,
+  PlayerState,
+  RunSummary,
+  SupportCard,
+  SupportId,
+  SynergyId,
+  UpgradeCard,
+  UpgradeTalentId,
+} from './types';
+import { FacilityManager } from './world/facilities';
+import { LegoWorld } from './world/mapBuilder';
+import { UIManager } from '../ui/UIManager';
+
+const BASE_CAMERA_DISTANCE = 27;
+const MAX_PICKUPS_ON_GROUND = 220;
+
+const ENEMY_BRICK_COLORS: Record<EnemyKind, string> = {
+  skeleton: '#e2e8f0',
+  serpentine: '#38bdf8',
+  stone_charger: '#dc2626',
+  bone_archer: '#cbd5e1',
+  shadow_elite: '#7c3aed',
+  boss_samukai: '#f87171',
+  boss_pythor: '#a855f7',
+  boss_garmadon: '#3f3f46',
+};
+
+/**
+ * 乐高幻影忍者：旋风电涌 — 游戏主控总装引擎
+ * 串联 Three.js 渲染管线、3D 乐高人仔/古镇世界、战斗连携、敌人波次、双端输入、音频与战术 UI
+ */
+export class GameEngine {
+  private readonly container: HTMLElement;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+
+  private readonly world: LegoWorld;
+  private readonly facilityManager: FacilityManager;
+  private readonly fxSystem: LegoFxSystem;
+  private readonly combatSystem = new CombatSystem();
+  private readonly supportSystem = new SupportSystem();
+  private readonly enemyManager = new EnemyManager();
+  private readonly waveSpawner = new WaveSpawner();
+  private readonly soundEngine = new SoundEngine();
+  private readonly inputManager: InputManager;
+  private readonly storageManager = new StorageManager();
+  private readonly uiManager: UIManager;
+
+  private saveData: MetaSaveData;
+  private phase: GamePhase = 'menu';
+  private mode: GameMode = 'boss_10m';
+  private difficulty: DifficultyId = 'standard';
+  private ninjaId: NinjaId = 'kai';
+
+  private player: PlayerState;
+  private playerRig: LegoCharacterRig | null = null;
+  private readonly enemyRigs = new Map<number, LegoEnemyRig>();
+  private supportMesh: THREE.Group | null = null;
+  private supportMeshId: SupportId | null = null;
+
+  // 轻量飞行投射物 3D Mesh 池（我方手里剑/苦无 + 敌方骨箭/毒液弹）
+  private readonly projRoot = new THREE.Group();
+  private readonly projGeoStar = new THREE.OctahedronGeometry(0.28, 0);
+  private readonly projGeoOrb = new THREE.SphereGeometry(0.22, 8, 8);
+  private readonly projMatCache = new Map<string, THREE.MeshBasicMaterial>();
+  private readonly activeProjMeshes = new Map<string, THREE.Mesh>();
+  private readonly freeProjStarPool: THREE.Mesh[] = [];
+  private readonly freeProjOrbPool: THREE.Mesh[] = [];
+
+  // 拾取物与局内统计
+  private pickups: PickupItem[] = [];
+  private nextPickupId = 1;
+  private elapsedSec = 0;
+  private kills = 0;
+  private combo = 0;
+  private comboTimer = 0;
+  private maxCombo = 0;
+  private studsThisRun = 0;
+  private recentKillsInZone = 0;
+  private recentKillsDecayTimer = 0;
+  private readonly forgeGuardIds = new Set<number>();
+
+  // 横幅与弹窗数据
+  private bannerText = '';
+  private bannerColor = '#facc15';
+  private bannerTimer = 0;
+  private currentUpgradeCards: UpgradeCard[] = [];
+  private currentSupportCards: SupportCard[] = [];
+  private currentSummary: RunSummary | undefined = undefined;
+  private pendingLevelUps = 0;
+
+  // 相机与震动
+  private shakeTimer = 0;
+  private shakeIntensity = 0;
+  private menuOrbitAngle = 0;
+  private camTargetX = 0;
+  private camTargetZ = 0;
+
+  // 主循环句柄
+  private rafId: number | null = null;
+  private lastTimeMs = 0;
+  private disposed = false;
+
+  private readonly combatCallbacks: CombatCallbacks;
+
+  constructor(container: HTMLElement) {
+    this.container = container;
+    this.saveData = this.storageManager.load();
+
+    // 1. 初始化 WebGL 渲染器
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(
+      Math.max(1, container.clientWidth),
+      Math.max(1, container.clientHeight),
+    );
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    container.appendChild(this.renderer.domElement);
+
+    // 2. 场景与斜俯视跟随相机
+    this.scene = new THREE.Scene();
+    const aspect =
+      Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight);
+    this.camera = new THREE.PerspectiveCamera(44, aspect, 0.5, 240);
+    this.projRoot.name = 'ProjectilePoolRoot';
+    this.scene.add(this.projRoot);
+
+    // 3. 场景世界、设施、FX 粒子系统
+    this.world = new LegoWorld(this.scene);
+    this.facilityManager = new FacilityManager(this.scene);
+    this.fxSystem = new LegoFxSystem(this.scene);
+
+    // 4. 初始化默认玩家态
+    this.player = this.combatSystem.reset('kai', 1, 0, 0, 1, 0);
+
+    // 5. 输入、音频与 UI 门面
+    this.inputManager = new InputManager(container);
+    this.applySettings(this.saveData.settings);
+
+    this.uiManager = new UIManager(container, this.saveData, {
+      onStartRun: (mode, difficulty, ninjaId) =>
+        this.startRun(mode, difficulty, ninjaId),
+      onResume: () => this.resumeGame(),
+      onRestart: () => this.startRun(this.mode, this.difficulty, this.ninjaId),
+      onReturnToMenu: () => this.returnToMenu(),
+      onPickUpgrade: (index) => this.pickUpgradeCard(index),
+      onRerollUpgrades: () => this.rerollUpgradeCards(),
+      onPickSupport: (index) => this.pickSupportCard(index),
+      onToggleMap: () => this.toggleMap(),
+      onTogglePause: () => this.togglePause(),
+      onUpdateSettings: (settings) => this.updateAndSaveSettings(settings),
+      onUpgradeTalent: (id) => this.handleUpgradeTalent(id),
+      onRefundTalents: () => this.handleRefundTalents(),
+      onPlayUiSfx: () => this.soundEngine.playSfx('ui_click'),
+    });
+
+    // 6. 构建跨模块战斗回调契约
+    this.combatCallbacks = {
+      onDamageNumber: (evt) => this.handleDamageNumber(evt),
+      onHitEnemy: () => {},
+      onKillEnemy: (enemy) => this.handleKillEnemy(enemy),
+      onSynergyTriggered: (_id, _dmg, _x, _z) => this.handleSynergyTriggered(_id),
+      onSpawnFx: (fxType, params) => this.dispatchSpawnFx(fxType, params),
+      onScreenShake: (intensity) => this.triggerScreenShake(intensity),
+      onPlaySfx: (sfx) => this.soundEngine.playSfx(sfx),
+      onBanner: (text, color) => this.showBanner(text, color ?? '#facc15'),
+    };
+
+    window.addEventListener('resize', this.handleResize);
+    this.handleResize();
+    this.uiManager.showScreen('menu');
+
+    // 启动主循环
+    this.lastTimeMs = performance.now();
+    this.loop(this.lastTimeMs);
+  }
+
+  // ============================================================
+  // 生命周期与局内状态切换
+  // ============================================================
+
+  startRun(mode: GameMode, difficulty: DifficultyId, ninjaId: NinjaId): void {
+    this.clearRunEntities();
+
+    this.mode = mode;
+    this.difficulty = difficulty;
+    this.ninjaId = ninjaId;
+
+    // 读取局外永久天赋加成
+    const t = this.saveData.talents;
+    const metaHpBonus = (t.hp ?? 0) * META_TALENTS.hp.bonusPerLevel;
+    const metaAttackMult =
+      1 + ((t.attack ?? 0) * META_TALENTS.attack.bonusPerLevel) / 100;
+    const metaMagnetBonus = (t.magnet ?? 0) * META_TALENTS.magnet.bonusPerLevel;
+    const metaSpeedMult =
+      1 + ((t.speed ?? 0) * META_TALENTS.speed.bonusPerLevel) / 100;
+    const metaRevives = t.revive ?? 0;
+
+    this.player = this.combatSystem.reset(
+      ninjaId,
+      metaAttackMult,
+      metaHpBonus,
+      metaMagnetBonus,
+      metaSpeedMult,
+      metaRevives,
+    );
+    this.supportSystem.reset();
+    this.enemyManager.reset(ninjaId);
+    this.waveSpawner.reset(mode, difficulty);
+    this.facilityManager.reset();
+
+    // 生成玩家乐高人仔
+    this.playerRig = createLegoNinjaMesh(ninjaId);
+    this.playerRig.group.position.set(this.player.x, 0, this.player.z);
+    this.scene.add(this.playerRig.group);
+
+    this.camTargetX = this.player.x;
+    this.camTargetZ = this.player.z;
+
+    this.elapsedSec = 0;
+    this.kills = 0;
+    this.combo = 0;
+    this.comboTimer = 0;
+    this.maxCombo = 0;
+    this.studsThisRun = 0;
+    this.recentKillsInZone = 0;
+    this.recentKillsDecayTimer = 0;
+    this.pendingLevelUps = 0;
+    this.currentUpgradeCards = [];
+    this.currentSupportCards = [];
+    this.currentSummary = undefined;
+    this.shakeTimer = 0;
+    this.shakeIntensity = 0;
+
+    this.phase = 'playing';
+    this.inputManager.setInGame(true);
+    this.soundEngine.setPaused(false);
+    this.soundEngine.startBgm();
+
+    const modeLabel = mode === 'boss_10m' ? '10分钟 Boss 决战' : '无尽波次挑战';
+    const ninjaCfg = NINJAS[ninjaId];
+    this.showBanner(
+      `${ninjaCfg.name} 出击！目标：${modeLabel}`,
+      ninjaCfg.accentColor,
+    );
+    this.syncHudSnapshot();
+  }
+
+  private returnToMenu(): void {
+    this.clearRunEntities();
+    this.phase = 'menu';
+    this.inputManager.setInGame(false);
+    this.soundEngine.setPaused(true);
+    this.uiManager.setSaveData(this.saveData);
+    this.uiManager.showScreen('menu');
+  }
+
+  private resumeGame(): void {
+    if (this.phase === 'paused' || this.phase === 'map') {
+      this.phase = 'playing';
+      this.inputManager.setInGame(true);
+      this.soundEngine.setPaused(false);
+      this.syncHudSnapshot();
+    }
+  }
+
+  private togglePause(): void {
+    if (this.uiManager.closeTopOverlay()) {
+      return;
+    }
+    if (this.phase === 'menu' || this.phase === 'victory' || this.phase === 'gameover') {
+      return;
+    }
+    if (this.phase === 'map') {
+      this.resumeGame();
+      return;
+    }
+    if (this.phase === 'playing') {
+      this.phase = 'paused';
+      this.inputManager.setInGame(false);
+      this.soundEngine.setPaused(true);
+      this.syncHudSnapshot();
+    } else if (this.phase === 'paused') {
+      this.resumeGame();
+    }
+  }
+
+  private toggleMap(): void {
+    if (this.phase === 'playing') {
+      this.phase = 'map';
+      this.inputManager.setInGame(false);
+      this.soundEngine.setPaused(true);
+      this.syncHudSnapshot();
+    } else if (this.phase === 'map') {
+      this.resumeGame();
+    }
+  }
+
+  private finishRun(victory: boolean): void {
+    if (this.phase === 'victory' || this.phase === 'gameover') return;
+
+    const clearBonus = victory
+      ? Math.round(150 * DIFFICULTY_MODIFIERS[this.difficulty].studsMult)
+      : 0;
+    const totalStuds = this.studsThisRun + clearBonus;
+    this.studsThisRun = totalStuds;
+
+    const summary: RunSummary = {
+      mode: this.mode,
+      difficulty: this.difficulty,
+      ninjaId: this.ninjaId,
+      victory,
+      elapsedSec: this.elapsedSec,
+      level: this.player.level,
+      kills: this.kills,
+      maxCombo: this.maxCombo,
+      studsEarned: totalStuds,
+      skills: this.combatSystem.getSkills(),
+      synergies: this.combatSystem.getSynergies(),
+      support: this.supportSystem.getState()?.id ?? null,
+      mods: { ...this.player.mods },
+    };
+
+    this.currentSummary = summary;
+    this.saveData = this.storageManager.recordRun(this.saveData, summary);
+    this.uiManager.setSaveData(this.saveData);
+
+    this.phase = victory ? 'victory' : 'gameover';
+    this.inputManager.setInGame(false);
+    this.soundEngine.setPaused(true);
+    this.soundEngine.playSfx(victory ? 'victory' : 'gameover');
+    this.syncHudSnapshot();
+  }
+
+  // ============================================================
+  // 升级 / 支援三选一逻辑
+  // ============================================================
+
+  private openLevelUpModal(): void {
+    this.currentUpgradeCards = this.combatSystem.rollUpgradeCards(this.player);
+    this.phase = 'levelup';
+    this.inputManager.setInGame(false);
+    this.soundEngine.setPaused(true);
+    this.soundEngine.playSfx('levelup');
+    this.syncHudSnapshot();
+  }
+
+  private pickUpgradeCard(index: 0 | 1 | 2): void {
+    if (this.phase !== 'levelup') return;
+    const card = this.currentUpgradeCards[index];
+    if (!card) return;
+
+    this.combatSystem.applyUpgradeCard(
+      this.player,
+      card,
+      this.combatCallbacks,
+    );
+    this.soundEngine.playSfx('upgrade_pick');
+    this.currentUpgradeCards = [];
+
+    if (this.pendingLevelUps > 0) {
+      this.pendingLevelUps -= 1;
+      this.openLevelUpModal();
+      return;
+    }
+
+    this.phase = 'playing';
+    this.inputManager.setInGame(true);
+    this.soundEngine.setPaused(false);
+    this.syncHudSnapshot();
+  }
+
+  private rerollUpgradeCards(): void {
+    if (this.phase !== 'levelup' || this.player.rerollsLeft <= 0) return;
+    this.player.rerollsLeft -= 1;
+    this.currentUpgradeCards = this.combatSystem.rollUpgradeCards(this.player);
+    this.soundEngine.playSfx('ui_click');
+    this.syncHudSnapshot();
+  }
+
+  private openSupportPickModal(): void {
+    this.currentSupportCards = this.supportSystem.rollSupportCards();
+    this.phase = 'support_pick';
+    this.inputManager.setInGame(false);
+    this.soundEngine.setPaused(true);
+    this.syncHudSnapshot();
+  }
+
+  private pickSupportCard(index: 0 | 1 | 2): void {
+    if (this.phase !== 'support_pick') return;
+    const card = this.currentSupportCards[index];
+    if (!card) return;
+
+    this.supportSystem.applySupportCard(
+      card,
+      this.player,
+      this.combatCallbacks,
+    );
+    this.currentSupportCards = [];
+    this.phase = 'playing';
+    this.inputManager.setInGame(true);
+    this.soundEngine.setPaused(false);
+    this.syncHudSnapshot();
+  }
+
+  // ============================================================
+  // 设置与局外天赋操作
+  // ============================================================
+
+  private applySettings(settings: GameSettings): void {
+    this.soundEngine.applySettings(settings);
+    this.world.setQuality(settings.quality);
+    this.inputManager.setTouchMode(settings.showTouchControls);
+  }
+
+  private updateAndSaveSettings(settings: GameSettings): void {
+    this.saveData = this.storageManager.updateSettings(this.saveData, settings);
+    this.applySettings(this.saveData.settings);
+    this.uiManager.setSaveData(this.saveData);
+  }
+
+  private handleUpgradeTalent(id: UpgradeTalentId): void {
+    this.saveData = this.storageManager.upgradeTalent(this.saveData, id);
+    this.uiManager.setSaveData(this.saveData);
+    this.soundEngine.playSfx('upgrade_pick');
+  }
+
+  private handleRefundTalents(): void {
+    this.saveData = this.storageManager.refundAllTalents(this.saveData);
+    this.uiManager.setSaveData(this.saveData);
+    this.soundEngine.playSfx('ui_click');
+  }
+
+  // ============================================================
+  // 主循环
+  // ============================================================
+
+  private readonly loop = (nowMs: number): void => {
+    if (this.disposed) return;
+
+    const rawDt = (nowMs - this.lastTimeMs) / 1000;
+    this.lastTimeMs = nowMs;
+    const dt = Math.min(Math.max(rawDt, 0), 0.05);
+
+    this.tick(dt);
+    this.renderer.render(this.scene, this.camera);
+
+    this.rafId = requestAnimationFrame(this.loop);
+  };
+
+  private tick(dt: number): void {
+    const input = this.inputManager.consumeInput();
+
+    // 滚轮缩放镜距在游戏阶段均可生效
+    if (Math.abs(input.zoomDelta) > 0.001) {
+      const nextDist = Math.max(
+        0.7,
+        Math.min(1.4, this.saveData.settings.cameraDistance + input.zoomDelta * 0.05),
+      );
+      if (Math.abs(nextDist - this.saveData.settings.cameraDistance) > 0.001) {
+        this.updateAndSaveSettings({
+          ...this.saveData.settings,
+          cameraDistance: Number(nextDist.toFixed(2)),
+        });
+      }
+    }
+
+    // 主菜单：渲染古镇巡游预览背景
+    if (this.phase === 'menu') {
+      this.menuOrbitAngle += dt * 0.14;
+      const dist = 34;
+      this.camera.position.set(
+        Math.sin(this.menuOrbitAngle) * dist,
+        24,
+        Math.cos(this.menuOrbitAngle) * dist,
+      );
+      this.camera.lookAt(0, 1.5, 0);
+      this.world.update(dt, 0, 0);
+      return;
+    }
+
+    // 全局快捷键处理
+    if (input.togglePausePressed) {
+      this.togglePause();
+      return;
+    }
+    if (input.toggleMapPressed && (this.phase === 'playing' || this.phase === 'map')) {
+      this.toggleMap();
+      return;
+    }
+
+    // 三选一界面快捷键 1/2/3 与 R 重抽
+    if (this.phase === 'levelup') {
+      if (input.rerollPressed) {
+        this.rerollUpgradeCards();
+      } else if (input.pickCardIndex !== null) {
+        this.pickUpgradeCard(input.pickCardIndex);
+      }
+      this.updateCamera(dt);
+      return;
+    }
+
+    if (this.phase === 'support_pick') {
+      if (input.pickCardIndex !== null) {
+        this.pickSupportCard(input.pickCardIndex);
+      }
+      this.updateCamera(dt);
+      return;
+    }
+
+    if (this.phase !== 'playing') {
+      this.updateCamera(dt);
+      return;
+    }
+
+    // ------------------ 进行中核心更新 ------------------
+    this.elapsedSec += dt;
+
+    // 1. 触发主动能力：Space 瞬步、Q 旋风、E 设施交互
+    if (input.dashPressed) {
+      this.combatSystem.triggerDash(
+        this.player,
+        input.moveX,
+        input.moveZ,
+        this.ninjaId,
+        this.combatCallbacks,
+      );
+    }
+    if (input.spinjitzuPressed) {
+      this.combatSystem.triggerSpinjitzu(
+        this.player,
+        this.ninjaId,
+        this.combatCallbacks,
+      );
+    }
+    if (input.interactPressed) {
+      const triggered = this.facilityManager.tryInteract(
+        this.player.x,
+        this.player.z,
+      );
+      if (triggered) {
+        this.soundEngine.playSfx('facility_start');
+        this.showBanner(`启动设施事件：${triggered.name}`, '#38bdf8');
+      }
+    }
+
+    // 2. 玩家移动与世界碰撞推挤
+    this.updatePlayerMovement(dt, input.moveX, input.moveZ);
+
+    // 3. 战斗技能与第 5 格援护更新
+    const dmgAdapter = (
+      enemy: EnemyState,
+      dmg: number,
+      elem: ElementType,
+      isCrit?: boolean,
+      isSynergy?: boolean,
+    ): void => {
+      this.enemyManager.damageEnemy(
+        enemy,
+        dmg,
+        elem,
+        this.player,
+        this.combatCallbacks,
+        isCrit,
+        isSynergy,
+      );
+    };
+
+    this.combatSystem.update(
+      dt,
+      this.player,
+      this.enemyManager.enemies,
+      this.combatCallbacks,
+      dmgAdapter,
+    );
+
+    this.supportSystem.update(
+      dt,
+      this.player,
+      this.enemyManager.enemies,
+      this.combatCallbacks,
+      (enemy, dmg, elem) => dmgAdapter(enemy, dmg, elem, false, false),
+    );
+
+    // 4. 波次刷怪与敌人/Boss AI 更新
+    const waveResult = this.waveSpawner.update(
+      dt,
+      this.elapsedSec,
+      this.player.x,
+      this.player.z,
+      this.world,
+      this.enemyManager,
+      this.combatCallbacks,
+    );
+
+    this.enemyManager.update(
+      dt,
+      this.player,
+      this.world,
+      this.combatCallbacks,
+      () => {},
+      () => {},
+    );
+
+    // 若玩家死亡且无复活次数 -> 结算失败
+    if (this.player.hp <= 0 && this.player.revivesLeft <= 0) {
+      this.finishRun(false);
+      return;
+    }
+
+    // 若 10 分钟模式击杀终极 Boss 加满都 -> 通关胜利
+    if (waveResult.victoryTriggered) {
+      this.finishRun(true);
+      return;
+    }
+
+    // 5. 设施事件推进
+    if (this.recentKillsDecayTimer > 0) {
+      this.recentKillsDecayTimer -= dt;
+      if (this.recentKillsDecayTimer <= 0) {
+        this.recentKillsInZone = 0;
+      }
+    }
+    this.facilityManager.update(
+      dt,
+      this.player.x,
+      this.player.z,
+      this.recentKillsInZone,
+      (fac) => this.handleFacilitySpawnGuard(fac),
+      (fac) => this.handleFacilityCompleted(fac),
+    );
+
+    // 6. 地面掉落物磁吸与经验/Studs 拾取
+    this.updatePickups(dt);
+
+    // 7. 3D 实体同步：玩家、敌人、第5格援护、飞行投射物、古镇世界与粒子特效
+    this.syncPlayerRig(dt);
+    this.syncEnemyRigs(dt);
+    this.syncSupportMesh(dt);
+    this.syncProjectiles(dt);
+    this.world.update(dt, this.player.x, this.player.z);
+    this.fxSystem.update(dt);
+
+    // 8. 计时衰减：连击、横幅、相机跟随、伤害飘字、HUD 同步
+    if (this.comboTimer > 0) {
+      this.comboTimer = Math.max(0, this.comboTimer - dt);
+      if (this.comboTimer <= 0) {
+        this.combo = 0;
+      }
+    }
+    if (this.bannerTimer > 0) {
+      this.bannerTimer = Math.max(0, this.bannerTimer - dt);
+      if (this.bannerTimer <= 0) {
+        this.bannerText = '';
+      }
+    }
+
+    this.updateCamera(dt);
+
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.uiManager.renderDamageNumbers(dt, this.camera, w, h);
+
+    // 9. 检查是否触发升级弹窗（优先确保不覆盖刚触发的 support_pick）
+    if (this.pendingLevelUps > 0 && this.phase === 'playing') {
+      this.pendingLevelUps -= 1;
+      this.openLevelUpModal();
+      return;
+    }
+
+    const nearby = this.facilityManager.getNearbyInteractable(
+      this.player.x,
+      this.player.z,
+    );
+    this.inputManager.setTouchButtonHints(
+      this.player.spinjitzuCharge >= 100 && this.player.spinjitzuActiveTimer <= 0,
+      nearby !== null,
+    );
+
+    this.syncHudSnapshot();
+  }
+
+  private updatePlayerMovement(dt: number, moveX: number, moveZ: number): void {
+    if (!this.player.isDashing) {
+      const len = Math.hypot(moveX, moveZ);
+      const speed = NINJAS[this.ninjaId].baseSpeed * this.player.speedMultiplier;
+      if (len > 0.01) {
+        const nx = moveX / Math.max(1, len);
+        const nz = moveZ / Math.max(1, len);
+        this.player.vx = nx * speed;
+        this.player.vz = nz * speed;
+        this.player.facing = Math.atan2(nx, nz);
+      } else {
+        this.player.vx = 0;
+        this.player.vz = 0;
+      }
+    }
+
+    const nextX = this.player.x + this.player.vx * dt;
+    const nextZ = this.player.z + this.player.vz * dt;
+    const resolved = this.world.resolveMovement(nextX, nextZ, 0.55);
+    this.player.x = resolved.x;
+    this.player.z = resolved.z;
+  }
+
+  private updateCamera(dt: number): void {
+    const smooth = Math.min(1, dt * 8.5);
+    this.camTargetX += (this.player.x - this.camTargetX) * smooth;
+    this.camTargetZ += (this.player.z - this.camTargetZ) * smooth;
+
+    const dist = BASE_CAMERA_DISTANCE * this.saveData.settings.cameraDistance;
+    let shakeX = 0;
+    let shakeY = 0;
+    let shakeZ = 0;
+
+    if (this.shakeTimer > 0 && this.saveData.settings.screenShake) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+      const amp = this.shakeIntensity * (this.shakeTimer / 0.28);
+      shakeX = (Math.random() - 0.5) * amp;
+      shakeY = (Math.random() - 0.5) * amp * 0.5;
+      shakeZ = (Math.random() - 0.5) * amp;
+    }
+
+    this.camera.position.set(
+      this.camTargetX + shakeX,
+      dist * 0.84 + shakeY,
+      this.camTargetZ + dist * 0.58 + shakeZ,
+    );
+    this.camera.lookAt(this.camTargetX, 0.65, this.camTargetZ);
+  }
+
+  // ============================================================
+  // 3D 实体同步（玩家 / 敌人 / 援护 / 投射物）
+  // ============================================================
+
+  private syncPlayerRig(dt: number): void {
+    if (!this.playerRig) return;
+    const cfg = NINJAS[this.ninjaId];
+    const speed = Math.hypot(this.player.vx, this.player.vz);
+    this.playerRig.group.position.set(this.player.x, 0, this.player.z);
+    this.playerRig.setFlash(
+      this.player.invulnTimer > 0 && Math.floor(this.player.invulnTimer * 18) % 2 === 0,
+    );
+    this.playerRig.update(
+      dt,
+      speed,
+      this.player.facing,
+      this.player.isDashing,
+      this.player.spinjitzuActiveTimer > 0,
+      cfg.accentColor,
+    );
+  }
+
+  private syncEnemyRigs(dt: number): void {
+    const aliveIds = new Set<number>();
+
+    for (const e of this.enemyManager.enemies) {
+      if (e.hp <= 0) continue;
+      aliveIds.add(e.id);
+
+      let rig = this.enemyRigs.get(e.id);
+      if (!rig) {
+        rig = createLegoEnemyMesh(e.kind);
+        if (e.isElite && !e.isBoss) {
+          rig.group.scale.setScalar(1.24);
+        }
+        this.scene.add(rig.group);
+        this.enemyRigs.set(e.id, rig);
+      }
+
+      rig.group.position.set(e.x, 0, e.z);
+      const speed = Math.hypot(e.vx, e.vz);
+      const facing =
+        speed > 0.15
+          ? Math.atan2(e.vx, e.vz)
+          : Math.atan2(this.player.x - e.x, this.player.z - e.z);
+      rig.update(dt, speed, facing, e.flashTimer, e.chillTimer, e.burnTimer);
+    }
+
+    for (const [id, rig] of this.enemyRigs.entries()) {
+      if (!aliveIds.has(id)) {
+        this.scene.remove(rig.group);
+        this.enemyRigs.delete(id);
+      }
+    }
+  }
+
+  private syncSupportMesh(dt: number): void {
+    const sup = this.supportSystem.getState();
+    if (!sup) {
+      if (this.supportMesh) {
+        this.scene.remove(this.supportMesh);
+        this.supportMesh = null;
+        this.supportMeshId = null;
+      }
+      return;
+    }
+
+    if (!this.supportMesh || this.supportMeshId !== sup.id) {
+      if (this.supportMesh) {
+        this.scene.remove(this.supportMesh);
+      }
+      this.supportMesh = createLegoSupportMesh(sup.id);
+      this.supportMeshId = sup.id;
+      this.scene.add(this.supportMesh);
+    }
+
+    this.supportMesh.visible = sup.activeTimer > 0;
+    if (this.supportMesh.visible) {
+      this.supportMesh.position.set(
+        sup.x,
+        Math.sin(this.elapsedSec * 4) * 0.14,
+        sup.z,
+      );
+      if (sup.id === 'spinjitzu_turret' || sup.id === 'wu_lantern') {
+        this.supportMesh.rotation.y += dt * 3.2;
+      } else {
+        this.supportMesh.rotation.y = Math.atan2(
+          this.player.x - sup.x,
+          this.player.z - sup.z,
+        );
+      }
+    }
+  }
+
+  private syncProjectiles(dt: number): void {
+    const activeKeys = new Set<string>();
+
+    const syncOne = (
+      key: string,
+      isOrb: boolean,
+      x: number,
+      y: number,
+      z: number,
+      color: string,
+      scale: number,
+    ): void => {
+      activeKeys.add(key);
+      let mesh = this.activeProjMeshes.get(key);
+      if (!mesh) {
+        const pool = isOrb ? this.freeProjOrbPool : this.freeProjStarPool;
+        mesh =
+          pool.pop() ??
+          new THREE.Mesh(
+            isOrb ? this.projGeoOrb : this.projGeoStar,
+            this.getProjMat(color),
+          );
+        mesh.material = this.getProjMat(color);
+        mesh.visible = true;
+        this.projRoot.add(mesh);
+        this.activeProjMeshes.set(key, mesh);
+      }
+      mesh.position.set(x, y, z);
+      mesh.scale.setScalar(scale);
+      mesh.rotation.y += dt * 14;
+      mesh.rotation.x += dt * 8;
+    };
+
+    for (const p of this.combatSystem.getProjectiles()) {
+      syncOne(
+        `p:${p.id}`,
+        p.kind === 'energy_bolt',
+        p.x,
+        0.95,
+        p.z,
+        p.color,
+        p.isGolden ? 1.35 : 1.0,
+      );
+    }
+
+    const enemyProjs = this.enemyManager.getProjectiles();
+    for (let i = 0; i < enemyProjs.length; i++) {
+      const ep = enemyProjs[i];
+      syncOne(
+        `e:${i}`,
+        true,
+        ep.x,
+        0.95,
+        ep.z,
+        ep.color,
+        1.15,
+      );
+    }
+
+    for (const [key, mesh] of this.activeProjMeshes.entries()) {
+      if (!activeKeys.has(key)) {
+        mesh.visible = false;
+        if (mesh.geometry === this.projGeoOrb) {
+          this.freeProjOrbPool.push(mesh);
+        } else {
+          this.freeProjStarPool.push(mesh);
+        }
+        this.activeProjMeshes.delete(key);
+      }
+    }
+  }
+
+  private getProjMat(color: string): THREE.MeshBasicMaterial {
+    let mat = this.projMatCache.get(color);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({ color });
+      this.projMatCache.set(color, mat);
+    }
+    return mat;
+  }
+
+  // ============================================================
+  // 掉落物拾取、连杀、设施事件与回调处理
+  // ============================================================
+
+  private handleDamageNumber(evt: DamageNumberEvent): void {
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.uiManager.spawnDamageNumber(evt, this.camera, w, h);
+  }
+
+  private handleSynergyTriggered(id: SynergyId): void {
+    this.soundEngine.playSfx('synergy');
+    this.triggerScreenShake(id === 'quake_pull' ? 0.25 : 0.16);
+  }
+
+  private handleKillEnemy(enemy: EnemyState): void {
+    this.kills += 1;
+    this.combo += 1;
+    this.comboTimer = COMBO_DECAY_SEC;
+    if (this.combo > this.maxCombo) {
+      this.maxCombo = this.combo;
+    }
+
+    this.recentKillsInZone += 1;
+    this.recentKillsDecayTimer = 2.5;
+
+    // 充能 Q 键旋风术
+    const chargeAmt = enemy.isBoss ? 36 : enemy.isElite ? 12 : 4;
+    this.combatSystem.addCharge(this.player, chargeAmt);
+
+    // 乐高散架积木碎片特效
+    this.fxSystem.spawnBrickBurst(
+      enemy.x,
+      enemy.z,
+      ENEMY_BRICK_COLORS[enemy.kind] ?? '#e2e8f0',
+      enemy.isBoss ? 26 : enemy.isElite ? 15 : 8,
+    );
+
+    // 掉落 XP 方块与 Studs 圆钉颗粒
+    const xpVal = enemy.isBoss ? 75 : enemy.isElite ? 22 : 7;
+    this.spawnPickup('xp', xpVal, enemy.x, enemy.z);
+
+    const studChance = enemy.isBoss ? 1.0 : enemy.isElite ? 0.95 : 0.34;
+    if (Math.random() < studChance) {
+      const diffMult = DIFFICULTY_MODIFIERS[this.difficulty].studsMult;
+      const tier: PickupItem['tier'] = enemy.isBoss
+        ? 'purple'
+        : enemy.isElite
+          ? 'blue'
+          : Math.random() < 0.35
+            ? 'gold'
+            : 'silver';
+      const rawVal =
+        tier === 'purple' ? 80 : tier === 'blue' ? 25 : tier === 'gold' ? 10 : 4;
+      this.spawnPickup(
+        'stud',
+        Math.round(rawVal * diffMult),
+        enemy.x + (Math.random() - 0.5) * 0.7,
+        enemy.z + (Math.random() - 0.5) * 0.7,
+        tier,
+      );
+    }
+
+    // 检查铁匠熔炉精英守卫击杀
+    if (this.forgeGuardIds.has(enemy.id)) {
+      this.forgeGuardIds.delete(enemy.id);
+      this.facilityManager.onGuardKilled('fac_forge');
+    }
+
+    // 阶段 Boss 击败提示
+    if (enemy.isBoss && enemy.kind !== 'boss_garmadon') {
+      const bCfg =
+        BOSSES[
+          enemy.kind as 'boss_samukai' | 'boss_pythor' | 'boss_garmadon'
+        ];
+      this.showBanner(`✔ 已击败 ${bCfg.name}！爆出大量 Studs！`, '#facc15');
+    }
+  }
+
+  private spawnPickup(
+    kind: 'xp' | 'stud',
+    value: number,
+    x: number,
+    z: number,
+    tier?: PickupItem['tier'],
+  ): void {
+    if (this.pickups.length >= MAX_PICKUPS_ON_GROUND) {
+      // 合并最早的同类拾取物以维持上限
+      const idx = this.pickups.findIndex((p) => p.kind === kind && !p.magnetized);
+      if (idx >= 0) {
+        this.pickups[idx].value += value;
+        return;
+      }
+      this.pickups.shift();
+    }
+
+    this.pickups.push({
+      id: this.nextPickupId++,
+      kind,
+      value,
+      x,
+      z,
+      tier,
+      magnetized: false,
+    });
+  }
+
+  private updatePickups(dt: number): void {
+    const magR2 = this.player.magnetRadius * this.player.magnetRadius;
+    const xpMult = this.ninjaId === 'lloyd' ? 1.15 : 1.0;
+
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const p = this.pickups[i];
+      const dx = this.player.x - p.x;
+      const dz = this.player.z - p.z;
+      const d2 = dx * dx + dz * dz;
+
+      if (d2 <= magR2) {
+        p.magnetized = true;
+      }
+
+      if (p.magnetized) {
+        const dist = Math.sqrt(d2) || 0.001;
+        const flySpeed = 16.5;
+        p.x += (dx / dist) * flySpeed * dt;
+        p.z += (dz / dist) * flySpeed * dt;
+      }
+
+      if (d2 <= 0.95 * 0.95) {
+        this.pickups.splice(i, 1);
+        if (p.kind === 'xp') {
+          this.player.xp += Math.max(1, Math.round(p.value * xpMult));
+          this.soundEngine.playSfx('xp_pickup');
+          while (this.player.xp >= this.player.xpToNext) {
+            this.player.xp -= this.player.xpToNext;
+            this.player.level += 1;
+            this.player.xpToNext = Math.round(this.player.xpToNext * 1.24 + 10);
+            this.pendingLevelUps += 1;
+          }
+        } else {
+          this.studsThisRun += p.value;
+          this.soundEngine.playSfx('stud_pickup');
+        }
+      }
+    }
+
+    this.fxSystem.syncPickups(this.pickups);
+  }
+
+  private handleFacilitySpawnGuard(fac: FacilityState): void {
+    const diff = DIFFICULTY_MODIFIERS[this.difficulty];
+    const timeScale = 1 + this.elapsedSec / 360;
+    const hpMult = diff.enemyHpMult * timeScale;
+    const dmgMult = diff.enemyDamageMult;
+
+    if (fac.type === 'forge_purge') {
+      const guard = this.enemyManager.spawnEnemy(
+        'shadow_elite',
+        fac.x + 3.5,
+        fac.z + 2.5,
+        hpMult * 1.35,
+        dmgMult,
+        true,
+      );
+      this.forgeGuardIds.add(guard.id);
+      this.showBanner('熔炉暗影守卫现身！击败它以净化熔炉！', '#ef4444');
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        this.enemyManager.spawnEnemy(
+          'skeleton',
+          fac.x + Math.cos(a) * 5,
+          fac.z + Math.sin(a) * 5,
+          hpMult,
+          dmgMult,
+        );
+      }
+      return;
+    }
+
+    const kinds: EnemyKind[] =
+      fac.type === 'escort_cart'
+        ? ['serpentine', 'serpentine', 'bone_archer', 'skeleton', 'serpentine']
+        : ['skeleton', 'skeleton', 'stone_charger', 'bone_archer', 'serpentine'];
+    for (let i = 0; i < kinds.length; i++) {
+      const a = (i / kinds.length) * Math.PI * 2;
+      this.enemyManager.spawnEnemy(
+        kinds[i],
+        fac.x + Math.cos(a) * (fac.radius + 1.5),
+        fac.z + Math.sin(a) * (fac.radius + 1.5),
+        hpMult,
+        dmgMult,
+      );
+    }
+  }
+
+  private handleFacilityCompleted(fac: FacilityState): void {
+    this.soundEngine.playSfx('facility_done');
+    this.triggerScreenShake(0.28);
+    this.fxSystem.spawnSkillFx('facility_complete', {
+      x: fac.cartX ?? fac.x,
+      z: fac.cartZ ?? fac.z,
+      radius: 7,
+      color: '#facc15',
+    });
+
+    if (fac.type === 'altar_hold') {
+      this.player.hp = Math.min(
+        this.player.maxHp,
+        this.player.hp + Math.round(this.player.maxHp * 0.55),
+      );
+      this.player.maxShield = Math.max(this.player.maxShield, 40);
+      this.player.shield = Math.min(this.player.maxShield, this.player.shield + 40);
+      this.showBanner('元素神坛净化成功！全员恢复 + 援护增援！', '#f472b6');
+      this.openSupportPickModal();
+      return;
+    }
+
+    if (fac.type === 'escort_cart') {
+      const cx = fac.cartX ?? 0;
+      const cz = fac.cartZ ?? 22;
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2;
+        this.spawnPickup(
+          'stud',
+          20,
+          cx + Math.cos(a) * 2.2,
+          cz + Math.sin(a) * 2.2,
+          i % 3 === 0 ? 'blue' : 'gold',
+        );
+        this.spawnPickup(
+          'xp',
+          15,
+          cx + Math.cos(a + 0.3) * 1.6,
+          cz + Math.sin(a + 0.3) * 1.6,
+        );
+      }
+      this.showBanner('面条补给车安全抵达！爆出海量 Studs 与经验！', '#fb923c');
+      return;
+    }
+
+    if (fac.type === 'forge_purge') {
+      this.player.damageMultiplier *= 1.15;
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        this.spawnPickup(
+          'stud',
+          25,
+          fac.x + Math.cos(a) * 2.5,
+          fac.z + Math.sin(a) * 2.5,
+          'blue',
+        );
+      }
+      this.showBanner('凯氏熔炉净化完成！全武器伤害永久 +15%！', '#ef4444');
+      return;
+    }
+
+    if (fac.type === 'bell_guardian') {
+      this.enemyManager.stunAllEnemies(4.5);
+      this.combatSystem.addCharge(this.player, 60);
+      this.showBanner('翡翠古钟鸣响！全场敌军震晕 + 第5格援护唤醒！', '#10b981');
+      this.openSupportPickModal();
+      return;
+    }
+
+    // harbor_beacon: 旧港灯塔炮击清场
+    const r2 = 28 * 28;
+    for (const e of this.enemyManager.enemies) {
+      if (e.hp <= 0) continue;
+      const dx = e.x - fac.x;
+      const dz = e.z - fac.z;
+      if (dx * dx + dz * dz <= r2) {
+        const dmg = e.isBoss ? 480 : 9999;
+        this.enemyManager.damageEnemy(
+          e,
+          dmg,
+          'fire',
+          this.player,
+          this.combatCallbacks,
+          true,
+          true,
+        );
+      }
+    }
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      this.spawnPickup(
+        'stud',
+        22,
+        fac.x + Math.cos(a) * 2.5,
+        fac.z + Math.sin(a) * 2.5,
+        'gold',
+      );
+    }
+    this.showBanner('旧港灯塔已点亮！命运赏金号完成火力洗地清场！', '#38bdf8');
+  }
+
+  private dispatchSpawnFx(
+    fxType: string,
+    params: Record<string, number | string>,
+  ): void {
+    const mapped: Record<string, number | string> = { ...params };
+    let targetType = fxType;
+
+    // 参数名标准化适配：targetX/targetZ -> tx/tz；dirX/dirZ -> angle
+    if (mapped.targetX !== undefined && mapped.tx === undefined) {
+      mapped.tx = mapped.targetX;
+    }
+    if (mapped.targetZ !== undefined && mapped.tz === undefined) {
+      mapped.tz = mapped.targetZ;
+    }
+    if (
+      mapped.dirX !== undefined &&
+      mapped.dirZ !== undefined &&
+      mapped.angle === undefined
+    ) {
+      mapped.angle = Math.atan2(Number(mapped.dirX), Number(mapped.dirZ));
+    }
+
+    if (fxType === 'thunder_bolt') {
+      targetType = 'lightning';
+    } else if (fxType === 'earth_quake') {
+      targetType = 'quake';
+    } else if (fxType === 'revive_wave') {
+      targetType = 'shockwave';
+    } else if (fxType === 'enemy_projectile') {
+      return;
+    }
+
+    this.fxSystem.spawnSkillFx(targetType, mapped);
+  }
+
+  private triggerScreenShake(intensity: number): void {
+    if (!this.saveData.settings.screenShake) return;
+    this.shakeIntensity = Math.max(this.shakeIntensity, intensity * 1.8);
+    this.shakeTimer = Math.max(this.shakeTimer, 0.28);
+  }
+
+  private showBanner(text: string, color = '#facc15'): void {
+    this.bannerText = text;
+    this.bannerColor = color;
+    this.bannerTimer = 3.6;
+  }
+
+  private syncHudSnapshot(): void {
+    const zone = this.world.getZoneAt(this.player.x, this.player.z) ?? ZONES[0];
+    const nearbyFacility = this.facilityManager.getNearbyInteractable(
+      this.player.x,
+      this.player.z,
+    );
+
+    const snapshot: HudSnapshot = {
+      phase: this.phase,
+      mode: this.mode,
+      difficulty: this.difficulty,
+      ninjaId: this.ninjaId,
+      player: {
+        ...this.player,
+        mods: { ...this.player.mods },
+      },
+      zone,
+      elapsedSec: this.elapsedSec,
+      kills: this.kills,
+      combo: this.combo,
+      comboTimer: this.comboTimer,
+      studsThisRun: this.studsThisRun,
+      skills: this.combatSystem.getSkills(),
+      synergies: this.combatSystem.getSynergies(),
+      support: this.supportSystem.getState(),
+      boss: this.enemyManager.getActiveBossHud(),
+      nearbyFacility,
+      facilities: this.facilityManager.getStates(),
+      bannerText: this.bannerTimer > 0 ? this.bannerText : undefined,
+      bannerColor: this.bannerTimer > 0 ? this.bannerColor : undefined,
+      upgradeCards:
+        this.phase === 'levelup' ? this.currentUpgradeCards : undefined,
+      supportCards:
+        this.phase === 'support_pick' ? this.currentSupportCards : undefined,
+      summary:
+        this.phase === 'victory' || this.phase === 'gameover'
+          ? this.currentSummary
+          : undefined,
+    };
+
+    this.uiManager.updateHud(snapshot);
+  }
+
+  // ============================================================
+  // 清理与销毁
+  // ============================================================
+
+  private clearRunEntities(): void {
+    if (this.playerRig) {
+      this.scene.remove(this.playerRig.group);
+      this.playerRig = null;
+    }
+
+    for (const rig of this.enemyRigs.values()) {
+      this.scene.remove(rig.group);
+    }
+    this.enemyRigs.clear();
+
+    if (this.supportMesh) {
+      this.scene.remove(this.supportMesh);
+      this.supportMesh = null;
+      this.supportMeshId = null;
+    }
+
+    for (const mesh of this.activeProjMeshes.values()) {
+      mesh.visible = false;
+      if (mesh.geometry === this.projGeoOrb) {
+        this.freeProjOrbPool.push(mesh);
+      } else {
+        this.freeProjStarPool.push(mesh);
+      }
+    }
+    this.activeProjMeshes.clear();
+
+    this.pickups = [];
+    this.forgeGuardIds.clear();
+    this.fxSystem.syncPickups([]);
+    this.uiManager.clearDamageNumbers();
+  }
+
+  private readonly handleResize = (): void => {
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(w, h);
+  };
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+
+    window.removeEventListener('resize', this.handleResize);
+    this.clearRunEntities();
+
+    this.projGeoStar.dispose();
+    this.projGeoOrb.dispose();
+    for (const mat of this.projMatCache.values()) {
+      mat.dispose();
+    }
+    this.projMatCache.clear();
+    this.scene.remove(this.projRoot);
+
+    this.fxSystem.dispose();
+    this.facilityManager.dispose();
+    this.world.dispose();
+    this.soundEngine.dispose();
+    this.inputManager.dispose();
+    this.uiManager.dispose();
+    disposeMinifigCaches();
+    disposeLegoTextures();
+
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
+}

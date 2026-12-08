@@ -1,0 +1,241 @@
+// ============================================================
+// 本地存档管理器（Studs 局外天赋、双模式战绩、系统设置持久化）
+// ============================================================
+
+import {
+  DEFAULT_SAVE_DATA,
+  DEFAULT_SETTINGS,
+  META_TALENTS,
+  SAVE_STORAGE_KEY,
+  getTalentUpgradeCost,
+} from './config';
+import type {
+  GameMode,
+  GameSettings,
+  MetaSaveData,
+  ModeRecord,
+  RunSummary,
+  UpgradeTalentId,
+} from './types';
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+function cloneDefaultSave(): MetaSaveData {
+  return {
+    studs: DEFAULT_SAVE_DATA.studs,
+    talents: { ...DEFAULT_SAVE_DATA.talents },
+    settings: { ...DEFAULT_SETTINGS },
+    records: {
+      boss_10m: { ...DEFAULT_SAVE_DATA.records.boss_10m },
+      endless: { ...DEFAULT_SAVE_DATA.records.endless },
+    },
+  };
+}
+
+export class StorageManager {
+  private readonly storageKey: string;
+
+  constructor(storageKey: string = SAVE_STORAGE_KEY) {
+    this.storageKey = storageKey;
+  }
+
+  /** 读取并校验本地存档，缺失字段自动用默认值补全 */
+  public load(): MetaSaveData {
+    const base = cloneDefaultSave();
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return base;
+    }
+
+    try {
+      const raw = window.localStorage.getItem(this.storageKey);
+      if (!raw) return base;
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return base;
+
+      const obj = parsed as Record<string, unknown>;
+
+      if (typeof obj.studs === 'number' && Number.isFinite(obj.studs) && obj.studs >= 0) {
+        base.studs = Math.floor(obj.studs);
+      }
+
+      if (obj.talents && typeof obj.talents === 'object') {
+        const t = obj.talents as Record<string, unknown>;
+        (Object.keys(base.talents) as UpgradeTalentId[]).forEach((id) => {
+          const val = t[id];
+          if (typeof val === 'number' && Number.isFinite(val)) {
+            base.talents[id] = clamp(Math.floor(val), 0, META_TALENTS[id].maxLevel);
+          }
+        });
+      }
+
+      if (obj.settings && typeof obj.settings === 'object') {
+        const s = obj.settings as Record<string, unknown>;
+        base.settings = this.sanitizeSettings(s);
+      }
+
+      if (obj.records && typeof obj.records === 'object') {
+        const r = obj.records as Record<string, unknown>;
+        (['boss_10m', 'endless'] as GameMode[]).forEach((mode) => {
+          const mr = r[mode];
+          if (mr && typeof mr === 'object') {
+            base.records[mode] = this.sanitizeRecord(mr as Record<string, unknown>);
+          }
+        });
+      }
+
+      return base;
+    } catch {
+      return base;
+    }
+  }
+
+  /** 持久化存档到 localStorage */
+  public save(data: MetaSaveData): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      window.localStorage.setItem(this.storageKey, JSON.stringify(data));
+    } catch {
+      // 忽略无痕模式或存储空间满异常
+    }
+  }
+
+  /** 升级指定 Studs 天赋，返回更新后的存档并自动持久化 */
+  public upgradeTalent(data: MetaSaveData, id: UpgradeTalentId): MetaSaveData {
+    const cfg = META_TALENTS[id];
+    const currentLv = data.talents[id] ?? 0;
+    if (currentLv >= cfg.maxLevel) return data;
+
+    const cost = getTalentUpgradeCost(id, currentLv);
+    if (data.studs < cost) return data;
+
+    const next: MetaSaveData = {
+      ...data,
+      studs: data.studs - cost,
+      talents: {
+        ...data.talents,
+        [id]: currentLv + 1,
+      },
+    };
+    this.save(next);
+    return next;
+  }
+
+  /** 一键退还全部天赋消耗的 Studs 并重置天赋等级 */
+  public refundAllTalents(data: MetaSaveData): MetaSaveData {
+    let refunded = 0;
+    const resetTalents: Record<UpgradeTalentId, number> = {
+      hp: 0,
+      attack: 0,
+      magnet: 0,
+      speed: 0,
+      revive: 0,
+    };
+
+    (Object.keys(META_TALENTS) as UpgradeTalentId[]).forEach((id) => {
+      const lv = clamp(data.talents[id] ?? 0, 0, META_TALENTS[id].maxLevel);
+      for (let i = 0; i < lv; i++) {
+        refunded += getTalentUpgradeCost(id, i);
+      }
+    });
+
+    if (refunded === 0) return data;
+
+    const next: MetaSaveData = {
+      ...data,
+      studs: data.studs + refunded,
+      talents: resetTalents,
+    };
+    this.save(next);
+    return next;
+  }
+
+  /** 结算本局战绩与 Studs 收益 */
+  public recordRun(data: MetaSaveData, summary: RunSummary): MetaSaveData {
+    const prev = data.records[summary.mode] ?? {
+      bestTimeSec: 0,
+      bestKills: 0,
+      bestCombo: 0,
+      clearedCount: 0,
+    };
+
+    const nextRecord: ModeRecord = {
+      bestTimeSec: Math.max(prev.bestTimeSec, Math.floor(summary.elapsedSec)),
+      bestKills: Math.max(prev.bestKills, summary.kills),
+      bestCombo: Math.max(prev.bestCombo, summary.maxCombo),
+      clearedCount: prev.clearedCount + (summary.victory ? 1 : 0),
+    };
+
+    const next: MetaSaveData = {
+      ...data,
+      studs: data.studs + Math.max(0, Math.floor(summary.studsEarned)),
+      records: {
+        ...data.records,
+        [summary.mode]: nextRecord,
+      },
+    };
+    this.save(next);
+    return next;
+  }
+
+  /** 更新并保存系统设置 */
+  public updateSettings(data: MetaSaveData, partial: Partial<GameSettings>): MetaSaveData {
+    const merged: GameSettings = {
+      ...data.settings,
+      ...partial,
+      sfxVolume: clamp(partial.sfxVolume ?? data.settings.sfxVolume, 0, 1),
+      bgmVolume: clamp(partial.bgmVolume ?? data.settings.bgmVolume, 0, 1),
+      cameraDistance: clamp(partial.cameraDistance ?? data.settings.cameraDistance, 0.7, 1.4),
+    };
+    const next: MetaSaveData = {
+      ...data,
+      settings: merged,
+    };
+    this.save(next);
+    return next;
+  }
+
+  private sanitizeSettings(raw: Record<string, unknown>): GameSettings {
+    const def = DEFAULT_SETTINGS;
+    const sfxVolume =
+      typeof raw.sfxVolume === 'number' && Number.isFinite(raw.sfxVolume)
+        ? clamp(raw.sfxVolume, 0, 1)
+        : def.sfxVolume;
+    const bgmVolume =
+      typeof raw.bgmVolume === 'number' && Number.isFinite(raw.bgmVolume)
+        ? clamp(raw.bgmVolume, 0, 1)
+        : def.bgmVolume;
+    const cameraDistance =
+      typeof raw.cameraDistance === 'number' && Number.isFinite(raw.cameraDistance)
+        ? clamp(raw.cameraDistance, 0.7, 1.4)
+        : def.cameraDistance;
+
+    return {
+      sfxVolume,
+      bgmVolume,
+      showDamageNumbers:
+        typeof raw.showDamageNumbers === 'boolean' ? raw.showDamageNumbers : def.showDamageNumbers,
+      screenShake: typeof raw.screenShake === 'boolean' ? raw.screenShake : def.screenShake,
+      cameraDistance,
+      quality: raw.quality === 'low' || raw.quality === 'high' ? raw.quality : def.quality,
+      showTouchControls:
+        raw.showTouchControls === 'auto' ||
+        raw.showTouchControls === 'on' ||
+        raw.showTouchControls === 'off'
+          ? raw.showTouchControls
+          : def.showTouchControls,
+    };
+  }
+
+  private sanitizeRecord(raw: Record<string, unknown>): ModeRecord {
+    const num = (v: unknown): number =>
+      typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
+    return {
+      bestTimeSec: num(raw.bestTimeSec),
+      bestKills: num(raw.bestKills),
+      bestCombo: num(raw.bestCombo),
+      clearedCount: num(raw.clearedCount),
+    };
+  }
+}

@@ -1,0 +1,477 @@
+// ============================================================
+// 乐高幻影忍者：旋风电涌 | SPINJITZU SURGE
+// 全局共享类型契约（严禁使用 any）
+// ============================================================
+
+/** 游戏模式：10分钟Boss闯关 | 无尽波次挑战 */
+export type GameMode = 'boss_10m' | 'endless';
+
+/** 难度等级：标准 | 困难 */
+export type DifficultyId = 'standard' | 'hard';
+
+/** 可选乐高忍者角色 */
+export type NinjaId = 'kai' | 'jay' | 'zane' | 'cole' | 'lloyd';
+
+/** 元素属性类型 */
+export type ElementType =
+  | 'fire'
+  | 'lightning'
+  | 'ice'
+  | 'earth'
+  | 'energy'
+  | 'wind'
+  | 'water'
+  | 'gold';
+
+/** 8 种主动/自动触发武器技能 */
+export type SkillId =
+  | 'flame_slash'
+  | 'thunder_shuriken'
+  | 'frost_shuriken'
+  | 'earth_hammer'
+  | 'green_orb'
+  | 'cyclone_chain'
+  | 'water_shield'
+  | 'gold_kunai';
+
+/** 6 条双元素即时连携技 */
+export type SynergyId =
+  | 'overload_blast'
+  | 'superconduct_storm'
+  | 'quake_pull'
+  | 'melt_steam'
+  | 'golden_barrage'
+  | 'tide_counter';
+
+/** 5 种第5格强力召唤援护 */
+export type SupportId =
+  | 'gold_titan'
+  | 'element_dragon'
+  | 'bounty_barrage'
+  | 'spinjitzu_turret'
+  | 'wu_lantern';
+
+/** 8 种秘卷改装词条 */
+export type ModId =
+  | 'twin_echo'
+  | 'magnet_amp'
+  | 'wind_step'
+  | 'crit_art'
+  | 'elem_overload'
+  | 'shield_regen'
+  | 'spin_extend'
+  | 'reroll_blessing';
+
+/** 5 处地图交互设施事件类型 */
+export type FacilityEventType =
+  | 'altar_hold'
+  | 'escort_cart'
+  | 'forge_purge'
+  | 'bell_guardian'
+  | 'harbor_beacon';
+
+/** 敌人与 Boss 类型 */
+export type EnemyKind =
+  | 'skeleton'
+  | 'serpentine'
+  | 'stone_charger'
+  | 'bone_archer'
+  | 'shadow_elite'
+  | 'boss_samukai'
+  | 'boss_pythor'
+  | 'boss_garmadon';
+
+/** 局外 Studs 永久天赋 */
+export type UpgradeTalentId = 'hp' | 'attack' | 'magnet' | 'speed' | 'revive';
+
+/** 游戏核心状态机阶段 */
+export type GamePhase =
+  | 'menu'
+  | 'playing'
+  | 'paused'
+  | 'levelup'
+  | 'support_pick'
+  | 'map'
+  | 'victory'
+  | 'gameover';
+
+// ------------------------------------------------------------
+// 静态配置表结构
+// ------------------------------------------------------------
+
+export interface NinjaConfig {
+  id: NinjaId;
+  name: string;
+  title: string;
+  element: ElementType;
+  initialSkill: SkillId;
+  color: string;
+  accentColor: string;
+  visorColor: string;
+  weaponType: 'katana' | 'nunchaku' | 'shuriken' | 'scythe' | 'dao';
+  baseHp: number;
+  baseSpeed: number;
+  baseDamage: number;
+  passiveName: string;
+  passiveDesc: string;
+  spinjitzuName: string;
+  spinjitzuDesc: string;
+}
+
+export interface SkillConfig {
+  id: SkillId;
+  name: string;
+  element: ElementType;
+  color: string;
+  iconLabel: string;
+  description: string;
+  lv5Name: string;
+  lv5Description: string;
+  baseCooldown: number;
+  baseDamage: number;
+  range: number;
+  projectileCount?: number;
+  tag: string;
+}
+
+export interface SynergyConfig {
+  id: SynergyId;
+  name: string;
+  elements: [ElementType, ElementType];
+  skillsHint: [SkillId, SkillId];
+  color: string;
+  description: string;
+  cooldown: number;
+  baseDamage: number;
+  radius: number;
+}
+
+export interface ModConfig {
+  id: ModId;
+  name: string;
+  color: string;
+  description: string;
+  maxStacks: number;
+}
+
+export interface SupportConfig {
+  id: SupportId;
+  name: string;
+  subtitle: string;
+  color: string;
+  description: string;
+  cooldown: number;
+  duration: number;
+}
+
+export interface ZoneInfo {
+  id: string;
+  name: string;
+  subtitle: string;
+  themeColor: string;
+  groundColor: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  dangerLevel: number;
+  description: string;
+}
+
+export interface FacilityConfig {
+  id: string;
+  type: FacilityEventType;
+  name: string;
+  zoneId: string;
+  zoneName: string;
+  x: number;
+  z: number;
+  radius: number;
+  target: number;
+  duration: number;
+  rewardDesc: string;
+  color: string;
+}
+
+export interface BossConfig {
+  kind: 'boss_samukai' | 'boss_pythor' | 'boss_garmadon';
+  name: string;
+  title: string;
+  spawnTimeSec: number;
+  baseHp: number;
+  speed: number;
+  damage: number;
+  radius: number;
+  color: string;
+  accentColor: string;
+  skillsDesc: string;
+}
+
+export interface MetaTalentConfig {
+  id: UpgradeTalentId;
+  name: string;
+  description: string;
+  maxLevel: number;
+  baseCost: number;
+  costStep: number;
+  bonusPerLevel: number;
+  unit: string;
+}
+
+// ------------------------------------------------------------
+// 运行时状态结构
+// ------------------------------------------------------------
+
+export interface PlayerState {
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  facing: number;
+  hp: number;
+  maxHp: number;
+  shield: number;
+  maxShield: number;
+  level: number;
+  xp: number;
+  xpToNext: number;
+  revivesLeft: number;
+  dashCooldown: number;
+  dashMaxCooldown: number;
+  isDashing: boolean;
+  spinjitzuCharge: number;
+  spinjitzuActiveTimer: number;
+  spinjitzuMaxTimer: number;
+  invulnTimer: number;
+  speedMultiplier: number;
+  damageMultiplier: number;
+  critChance: number;
+  magnetRadius: number;
+  rerollsLeft: number;
+  mods: Record<ModId, number>;
+}
+
+export interface SkillSlotState {
+  id: SkillId;
+  level: number;
+  maxLevel: 5;
+  cooldownTimer: number;
+  maxCooldown: number;
+  isGolden: boolean;
+}
+
+export interface SynergyStat {
+  id: SynergyId;
+  active: boolean;
+  triggerCount: number;
+  totalDamage: number;
+  lastTriggeredAt: number;
+}
+
+export interface SupportState {
+  id: SupportId;
+  cooldownTimer: number;
+  activeTimer: number;
+  x: number;
+  z: number;
+}
+
+export interface EnemyState {
+  id: number;
+  kind: EnemyKind;
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  speed: number;
+  damage: number;
+  isElite: boolean;
+  isBoss: boolean;
+  bossName?: string;
+  flashTimer: number;
+  burnTimer: number;
+  burnDps: number;
+  shockTimer: number;
+  chillTimer: number;
+  stateTimer: number;
+  chargeDirX?: number;
+  chargeDirZ?: number;
+  chargePhase?: 'idle' | 'windup' | 'charging';
+  attackCooldown: number;
+}
+
+export interface BossHudState {
+  id: number;
+  kind: EnemyKind;
+  name: string;
+  title: string;
+  hp: number;
+  maxHp: number;
+  phaseText?: string;
+}
+
+export interface FacilityState {
+  id: string;
+  type: FacilityEventType;
+  name: string;
+  zoneName: string;
+  x: number;
+  z: number;
+  radius: number;
+  state: 'idle' | 'active' | 'completed';
+  progress: number;
+  target: number;
+  cartX?: number;
+  cartZ?: number;
+  timer: number;
+  spawnedGuard?: boolean;
+}
+
+export interface DamageNumberEvent {
+  id: number;
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  amount: number;
+  color: string;
+  isCrit?: boolean;
+  isSynergy?: boolean;
+  label?: string;
+}
+
+export interface PickupItem {
+  id: number;
+  kind: 'xp' | 'stud';
+  value: number;
+  x: number;
+  z: number;
+  tier?: 'silver' | 'gold' | 'blue' | 'purple';
+  magnetized: boolean;
+}
+
+export interface UpgradeCard {
+  kind: 'new_skill' | 'upgrade_skill' | 'mod';
+  skillId?: SkillId;
+  modId?: ModId;
+  title: string;
+  subtitle: string;
+  description: string;
+  currentLevel?: number;
+  nextLevel?: number;
+  isGoldenNext?: boolean;
+  unlocksSynergies?: SynergyId[];
+  badgeColor: string;
+}
+
+export interface SupportCard {
+  kind: 'support' | 'supply';
+  supportId?: SupportId;
+  title: string;
+  subtitle: string;
+  description: string;
+  color: string;
+}
+
+export interface GameSettings {
+  sfxVolume: number;
+  bgmVolume: number;
+  showDamageNumbers: boolean;
+  screenShake: boolean;
+  cameraDistance: number;
+  quality: 'high' | 'low';
+  showTouchControls: 'auto' | 'on' | 'off';
+}
+
+export interface ModeRecord {
+  bestTimeSec: number;
+  bestKills: number;
+  bestCombo: number;
+  clearedCount: number;
+}
+
+export interface MetaSaveData {
+  studs: number;
+  talents: Record<UpgradeTalentId, number>;
+  settings: GameSettings;
+  records: Record<GameMode, ModeRecord>;
+}
+
+export interface RunSummary {
+  mode: GameMode;
+  difficulty: DifficultyId;
+  ninjaId: NinjaId;
+  victory: boolean;
+  elapsedSec: number;
+  level: number;
+  kills: number;
+  maxCombo: number;
+  studsEarned: number;
+  skills: SkillSlotState[];
+  synergies: SynergyStat[];
+  support: SupportId | null;
+  mods: Partial<Record<ModId, number>>;
+}
+
+export interface HudSnapshot {
+  phase: GamePhase;
+  mode: GameMode;
+  difficulty: DifficultyId;
+  ninjaId: NinjaId;
+  player: PlayerState;
+  zone: ZoneInfo;
+  elapsedSec: number;
+  kills: number;
+  combo: number;
+  comboTimer: number;
+  studsThisRun: number;
+  skills: SkillSlotState[];
+  synergies: SynergyStat[];
+  support: SupportState | null;
+  boss: BossHudState | null;
+  nearbyFacility: FacilityState | null;
+  facilities: FacilityState[];
+  bannerText?: string;
+  bannerColor?: string;
+  upgradeCards?: UpgradeCard[];
+  supportCards?: SupportCard[];
+  summary?: RunSummary;
+}
+
+export interface InputState {
+  moveX: number;
+  moveZ: number;
+  dashPressed: boolean;
+  spinjitzuPressed: boolean;
+  interactPressed: boolean;
+  toggleMapPressed: boolean;
+  togglePausePressed: boolean;
+  pickCardIndex: 0 | 1 | 2 | null;
+  rerollPressed: boolean;
+  zoomDelta: number;
+}
+
+// ------------------------------------------------------------
+// 跨模块查询与回调契约接口
+// ------------------------------------------------------------
+
+export interface WorldQuery {
+  readonly worldSize: number;
+  resolveMovement(x: number, z: number, radius: number): { x: number; z: number };
+  getZoneAt(x: number, z: number): ZoneInfo;
+  isInsideDojo(x: number, z: number): boolean;
+  clampToArena(x: number, z: number, margin?: number): { x: number; z: number };
+}
+
+export interface CombatCallbacks {
+  onDamageNumber(evt: DamageNumberEvent): void;
+  onHitEnemy(enemy: EnemyState, damage: number, element: ElementType, isCrit?: boolean): void;
+  onKillEnemy(enemy: EnemyState): void;
+  onSynergyTriggered(id: SynergyId, damage: number, x: number, z: number): void;
+  onSpawnFx(fxType: string, params: Record<string, number | string>): void;
+  onScreenShake(intensity: number): void;
+  onPlaySfx(sfx: string): void;
+  onBanner(text: string, color?: string): void;
+}
