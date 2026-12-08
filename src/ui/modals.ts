@@ -565,10 +565,10 @@ export class GameModalsView {
             <div class="setting-row">
               <div>
                 <div style="font-weight:800;">俯视角镜距倍率</div>
-                <div style="font-size:11px;color:var(--text-dim);">视野远近缩放 (0.7 ~ 1.4，亦可滚轮调整)</div>
+                <div style="font-size:11px;color:var(--text-dim);">广域视野缩放 (0.55x ~ 2.0x，支持滚轮 / +/- / 捏合)</div>
               </div>
               <div style="display:flex;align-items:center;gap:8px;">
-                <input type="range" class="setting-range" min="0.7" max="1.4" step="0.05" value="${s.cameraDistance}" data-set="cameraDistance" />
+                <input type="range" class="setting-range" min="0.55" max="2.0" step="0.05" value="${s.cameraDistance}" data-set="cameraDistance" />
                 <span style="min-width:78px;text-align:right;font-weight:800;color:#fde047;" data-val="cameraDistance">${distPct}% (${distMeters}m)</span>
               </div>
             </div>

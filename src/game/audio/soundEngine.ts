@@ -115,6 +115,9 @@ export class SoundEngine {
   private bgmStep = 0;
   private nextNoteTime = 0;
 
+  private lowHpWarningActive = false;
+  private lowHpTimerId: number | null = null;
+
   private lastSfxTime: Record<string, number> = {};
   private disposed = false;
 
@@ -137,10 +140,26 @@ export class SoundEngine {
     this.syncGains();
   }
 
-  /** 暂停时自动降低 BGM 音量 */
+  /** 暂停时自动降低 BGM 音量并暂停低血心跳 */
   public setPaused(paused: boolean): void {
     this.paused = paused;
     this.syncGains();
+    if (paused) {
+      this.stopHeartbeatTimer();
+    } else if (this.lowHpWarningActive) {
+      this.startHeartbeatTimer();
+    }
+  }
+
+  /** 控制残血（<=30%）轻柔心跳预警音开关 */
+  public setLowHpWarning(active: boolean): void {
+    if (this.lowHpWarningActive === active) return;
+    this.lowHpWarningActive = active;
+    if (active && !this.paused && !this.disposed) {
+      this.startHeartbeatTimer();
+    } else {
+      this.stopHeartbeatTimer();
+    }
   }
 
   /** 启动东方五声音阶程序化 BGM */
@@ -225,6 +244,9 @@ export class SoundEngine {
       case 'hurt':
         this.playHurt(ctx, t);
         break;
+      case 'shield_hit':
+        this.playShieldHit(ctx, t);
+        break;
       case 'revive':
         this.playRevive(ctx, t);
         break;
@@ -244,6 +266,8 @@ export class SoundEngine {
   /** 销毁音频资源与监听器 */
   public dispose(): void {
     this.disposed = true;
+    this.lowHpWarningActive = false;
+    this.stopHeartbeatTimer();
     this.stopBgm();
     if (typeof window !== 'undefined') {
       window.removeEventListener('pointerdown', this.handleFirstInteraction);
@@ -619,8 +643,39 @@ export class SoundEngine {
 
   private playHurt(ctx: AudioContext, t: number): void {
     if (!this.sfxGain) return;
-    this.playTone(ctx, this.sfxGain, 'sawtooth', 165, 62, t, 0.14, 0.22);
-    this.playNoiseBurst(ctx, t, 0.08, 600, 0.15);
+    this.playTone(ctx, this.sfxGain, 'sawtooth', 180, 52, t, 0.18, 0.28);
+    this.playTone(ctx, this.sfxGain, 'triangle', 95, 42, t, 0.2, 0.26);
+    this.playNoiseBurst(ctx, t, 0.11, 520, 0.2);
+  }
+
+  private playShieldHit(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    this.playTone(ctx, this.sfxGain, 'sine', 640, 920, t, 0.09, 0.16);
+    this.playTone(ctx, this.sfxGain, 'triangle', 420, 310, t + 0.02, 0.1, 0.12);
+  }
+
+  private startHeartbeatTimer(): void {
+    if (this.lowHpTimerId !== null || this.disposed) return;
+    const pulse = (): void => {
+      if (this.disposed || this.paused || !this.lowHpWarningActive || this.sfxVolume <= 0.005) {
+        return;
+      }
+      const ctx = this.ctx;
+      if (!ctx || !this.sfxGain || ctx.state !== 'running') return;
+      const t = ctx.currentTime;
+      // 柔和双拍低频心跳（咚-咚）
+      this.playTone(ctx, this.sfxGain, 'sine', 62, 42, t, 0.13, 0.13);
+      this.playTone(ctx, this.sfxGain, 'sine', 56, 38, t + 0.18, 0.15, 0.095);
+    };
+    pulse();
+    this.lowHpTimerId = window.setInterval(pulse, 920);
+  }
+
+  private stopHeartbeatTimer(): void {
+    if (this.lowHpTimerId !== null) {
+      window.clearInterval(this.lowHpTimerId);
+      this.lowHpTimerId = null;
+    }
   }
 
   private playRevive(ctx: AudioContext, t: number): void {

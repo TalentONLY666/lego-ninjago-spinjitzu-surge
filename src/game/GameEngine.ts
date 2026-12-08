@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import {
   BOSSES,
   COMBO_DECAY_SEC,
-  DIFFICULTY_MODIFIERS,
+  DEFAULT_CAMERA_ZOOM,
+  MAX_CAMERA_ZOOM,
   META_TALENTS,
+  MIN_CAMERA_ZOOM,
   NINJAS,
   ZONES,
+  resolveDifficultyModifiers,
 } from './config';
 import { SoundEngine } from './audio/soundEngine';
 import { CombatSystem } from './combat/skills';
@@ -26,6 +29,7 @@ import { disposeLegoTextures } from './lego/textures';
 import { StorageManager } from './storage';
 import type {
   CombatCallbacks,
+  CustomDifficultyConfig,
   DamageNumberEvent,
   DifficultyId,
   ElementType,
@@ -37,8 +41,10 @@ import type {
   GameSettings,
   HudSnapshot,
   MetaSaveData,
+  MinimapEnemyDot,
   NinjaId,
   PickupItem,
+  PlayerDamageInfo,
   PlayerState,
   RunSummary,
   SupportCard,
@@ -130,12 +136,15 @@ export class GameEngine {
   private currentSummary: RunSummary | undefined = undefined;
   private pendingLevelUps = 0;
 
-  // 相机与震动
+  // 相机与震动 & 受击闪白
   private shakeTimer = 0;
   private shakeIntensity = 0;
   private menuOrbitAngle = 0;
   private camTargetX = 0;
   private camTargetZ = 0;
+  private currentCamZoom = DEFAULT_CAMERA_ZOOM;
+  private playerHitFlashTimer = 0;
+  private nextDamageFloatId = 900000;
 
   // 主循环句柄
   private rafId: number | null = null;
@@ -171,7 +180,7 @@ export class GameEngine {
     this.scene = new THREE.Scene();
     const aspect =
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(44, aspect, 0.5, 240);
+    this.camera = new THREE.PerspectiveCamera(44, aspect, 0.5, 280);
     this.projRoot.name = 'ProjectilePoolRoot';
     this.scene.add(this.projRoot);
 
@@ -185,6 +194,7 @@ export class GameEngine {
 
     // 5. 输入、音频与 UI 门面
     this.inputManager = new InputManager(container);
+    this.currentCamZoom = this.saveData.settings.cameraDistance;
     this.applySettings(this.saveData.settings);
 
     this.uiManager = new UIManager(container, this.saveData, {
@@ -199,6 +209,10 @@ export class GameEngine {
       onToggleMap: () => this.toggleMap(),
       onTogglePause: () => this.togglePause(),
       onUpdateSettings: (settings) => this.updateAndSaveSettings(settings),
+      onUpdateCustomDifficulty: (partial) => this.handleUpdateCustomDifficulty(partial),
+      onResetCustomDifficulty: () => this.handleResetCustomDifficulty(),
+      onZoomStep: (delta) => this.adjustCameraZoom(delta),
+      onZoomReset: () => this.resetCameraZoom(),
       onUpgradeTalent: (id) => this.handleUpgradeTalent(id),
       onRefundTalents: () => this.handleRefundTalents(),
       onPlayUiSfx: () => this.soundEngine.playSfx('ui_click'),
@@ -256,7 +270,7 @@ export class GameEngine {
     );
     this.supportSystem.reset();
     this.enemyManager.reset(ninjaId);
-    this.waveSpawner.reset(mode, difficulty);
+    this.waveSpawner.reset(mode, difficulty, this.saveData.customDifficulty);
     this.facilityManager.reset();
 
     // 生成玩家乐高人仔
@@ -281,9 +295,11 @@ export class GameEngine {
     this.currentSummary = undefined;
     this.shakeTimer = 0;
     this.shakeIntensity = 0;
+    this.playerHitFlashTimer = 0;
 
     this.phase = 'playing';
     this.inputManager.setInGame(true);
+    this.soundEngine.setLowHpWarning(false);
     this.soundEngine.setPaused(false);
     this.soundEngine.startBgm();
 
@@ -300,6 +316,7 @@ export class GameEngine {
     this.clearRunEntities();
     this.phase = 'menu';
     this.inputManager.setInGame(false);
+    this.soundEngine.setLowHpWarning(false);
     this.soundEngine.setPaused(true);
     this.uiManager.setSaveData(this.saveData);
     this.uiManager.showScreen('menu');
@@ -349,9 +366,11 @@ export class GameEngine {
   private finishRun(victory: boolean): void {
     if (this.phase === 'victory' || this.phase === 'gameover') return;
 
-    const clearBonus = victory
-      ? Math.round(150 * DIFFICULTY_MODIFIERS[this.difficulty].studsMult)
-      : 0;
+    const diffMult = resolveDifficultyModifiers(
+      this.difficulty,
+      this.saveData.customDifficulty,
+    ).studsMult;
+    const clearBonus = victory ? Math.round(150 * diffMult) : 0;
     const totalStuds = this.studsThisRun + clearBonus;
     this.studsThisRun = totalStuds;
 
@@ -377,6 +396,7 @@ export class GameEngine {
 
     this.phase = victory ? 'victory' : 'gameover';
     this.inputManager.setInGame(false);
+    this.soundEngine.setLowHpWarning(false);
     this.soundEngine.setPaused(true);
     this.soundEngine.playSfx(victory ? 'victory' : 'gameover');
     this.syncHudSnapshot();
@@ -467,6 +487,41 @@ export class GameEngine {
     this.saveData = this.storageManager.updateSettings(this.saveData, settings);
     this.applySettings(this.saveData.settings);
     this.uiManager.setSaveData(this.saveData);
+    if (this.phase !== 'menu') {
+      this.syncHudSnapshot();
+    }
+  }
+
+  private handleUpdateCustomDifficulty(partial: Partial<CustomDifficultyConfig>): void {
+    this.saveData = this.storageManager.updateCustomDifficulty(this.saveData, partial);
+    this.uiManager.setSaveData(this.saveData);
+  }
+
+  private handleResetCustomDifficulty(): void {
+    this.saveData = this.storageManager.resetCustomDifficulty(this.saveData);
+    this.uiManager.setSaveData(this.saveData);
+  }
+
+  private adjustCameraZoom(delta: number): void {
+    const nextDist = Math.max(
+      MIN_CAMERA_ZOOM,
+      Math.min(MAX_CAMERA_ZOOM, this.saveData.settings.cameraDistance + delta),
+    );
+    if (Math.abs(nextDist - this.saveData.settings.cameraDistance) > 0.001) {
+      this.updateAndSaveSettings({
+        ...this.saveData.settings,
+        cameraDistance: Number(nextDist.toFixed(2)),
+      });
+    }
+  }
+
+  private resetCameraZoom(): void {
+    if (Math.abs(this.saveData.settings.cameraDistance - DEFAULT_CAMERA_ZOOM) > 0.001) {
+      this.updateAndSaveSettings({
+        ...this.saveData.settings,
+        cameraDistance: DEFAULT_CAMERA_ZOOM,
+      });
+    }
   }
 
   private handleUpgradeTalent(id: UpgradeTalentId): void {
@@ -501,18 +556,11 @@ export class GameEngine {
   private tick(dt: number): void {
     const input = this.inputManager.consumeInput();
 
-    // 滚轮缩放镜距在游戏阶段均可生效
-    if (Math.abs(input.zoomDelta) > 0.001) {
-      const nextDist = Math.max(
-        0.7,
-        Math.min(1.4, this.saveData.settings.cameraDistance + input.zoomDelta * 0.05),
-      );
-      if (Math.abs(nextDist - this.saveData.settings.cameraDistance) > 0.001) {
-        this.updateAndSaveSettings({
-          ...this.saveData.settings,
-          cameraDistance: Number(nextDist.toFixed(2)),
-        });
-      }
+    // 滚轮 / +/- / 双指捏合 / 0键复位镜距
+    if (input.resetZoomPressed) {
+      this.resetCameraZoom();
+    } else if (Math.abs(input.zoomDelta) > 0.001) {
+      this.adjustCameraZoom(input.zoomDelta);
     }
 
     // 主菜单：渲染古镇巡游预览背景
@@ -648,7 +696,7 @@ export class GameEngine {
       this.player,
       this.world,
       this.combatCallbacks,
-      () => {},
+      (info) => this.handlePlayerDamaged(info),
       () => {},
     );
 
@@ -710,6 +758,10 @@ export class GameEngine {
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
     this.uiManager.renderDamageNumbers(dt, this.camera, w, h);
+    this.uiManager.updateWorldPlayerHp(this.player, this.camera, w, h);
+
+    const isLowHp = this.player.hp > 0 && this.player.hp / Math.max(1, this.player.maxHp) <= 0.3;
+    this.soundEngine.setLowHpWarning(isLowHp && this.phase === 'playing');
 
     // 9. 检查是否触发升级弹窗（优先确保不覆盖刚触发的 support_pick）
     if (this.pendingLevelUps > 0 && this.phase === 'playing') {
@@ -758,7 +810,9 @@ export class GameEngine {
     this.camTargetX += (this.player.x - this.camTargetX) * smooth;
     this.camTargetZ += (this.player.z - this.camTargetZ) * smooth;
 
-    const dist = BASE_CAMERA_DISTANCE * this.saveData.settings.cameraDistance;
+    const zoomSmooth = Math.min(1, dt * 10);
+    this.currentCamZoom += (this.saveData.settings.cameraDistance - this.currentCamZoom) * zoomSmooth;
+    const dist = BASE_CAMERA_DISTANCE * this.currentCamZoom;
     let shakeX = 0;
     let shakeY = 0;
     let shakeZ = 0;
@@ -785,11 +839,15 @@ export class GameEngine {
 
   private syncPlayerRig(dt: number): void {
     if (!this.playerRig) return;
+    if (this.playerHitFlashTimer > 0) {
+      this.playerHitFlashTimer = Math.max(0, this.playerHitFlashTimer - dt);
+    }
     const cfg = NINJAS[this.ninjaId];
     const speed = Math.hypot(this.player.vx, this.player.vz);
     this.playerRig.group.position.set(this.player.x, 0, this.player.z);
     this.playerRig.setFlash(
-      this.player.invulnTimer > 0 && Math.floor(this.player.invulnTimer * 18) % 2 === 0,
+      this.playerHitFlashTimer > 0 ||
+        (this.player.invulnTimer > 0 && Math.floor(this.player.invulnTimer * 18) % 2 === 0),
     );
     this.playerRig.update(
       dt,
@@ -958,6 +1016,33 @@ export class GameEngine {
   // 掉落物拾取、连杀、设施事件与回调处理
   // ============================================================
 
+  private handlePlayerDamaged(info: PlayerDamageInfo): void {
+    this.uiManager.triggerHitFeedback(info);
+    if (info.hpLost > 0) {
+      this.playerHitFlashTimer = 0.24;
+      this.handleDamageNumber({
+        id: this.nextDamageFloatId++,
+        worldX: this.player.x,
+        worldY: 2.35,
+        worldZ: this.player.z,
+        amount: info.hpLost,
+        color: '#ef4444',
+        isCrit: true,
+        label: '-',
+      });
+    } else if (info.shieldLost > 0) {
+      this.handleDamageNumber({
+        id: this.nextDamageFloatId++,
+        worldX: this.player.x,
+        worldY: 2.35,
+        worldZ: this.player.z,
+        amount: info.shieldLost,
+        color: '#38bdf8',
+        label: '盾 -',
+      });
+    }
+  }
+
   private handleDamageNumber(evt: DamageNumberEvent): void {
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
@@ -998,7 +1083,10 @@ export class GameEngine {
 
     const studChance = enemy.isBoss ? 1.0 : enemy.isElite ? 0.95 : 0.34;
     if (Math.random() < studChance) {
-      const diffMult = DIFFICULTY_MODIFIERS[this.difficulty].studsMult;
+      const diffMult = resolveDifficultyModifiers(
+        this.difficulty,
+        this.saveData.customDifficulty,
+      ).studsMult;
       const tier: PickupItem['tier'] = enemy.isBoss
         ? 'purple'
         : enemy.isElite
@@ -1104,7 +1192,10 @@ export class GameEngine {
   }
 
   private handleFacilitySpawnGuard(fac: FacilityState): void {
-    const diff = DIFFICULTY_MODIFIERS[this.difficulty];
+    const diff = resolveDifficultyModifiers(
+      this.difficulty,
+      this.saveData.customDifficulty,
+    );
     const timeScale = 1 + this.elapsedSec / 360;
     const hpMult = diff.enemyHpMult * timeScale;
     const dmgMult = diff.enemyDamageMult;
@@ -1118,17 +1209,19 @@ export class GameEngine {
         dmgMult,
         true,
       );
+      guard.speed *= diff.enemySpeedMult;
       this.forgeGuardIds.add(guard.id);
       this.showBanner('熔炉暗影守卫现身！击败它以净化熔炉！', '#ef4444');
       for (let i = 0; i < 4; i++) {
         const a = (i / 4) * Math.PI * 2;
-        this.enemyManager.spawnEnemy(
+        const minion = this.enemyManager.spawnEnemy(
           'skeleton',
           fac.x + Math.cos(a) * 5,
           fac.z + Math.sin(a) * 5,
           hpMult,
           dmgMult,
         );
+        minion.speed *= diff.enemySpeedMult;
       }
       return;
     }
@@ -1139,13 +1232,14 @@ export class GameEngine {
         : ['skeleton', 'skeleton', 'stone_charger', 'bone_archer', 'serpentine'];
     for (let i = 0; i < kinds.length; i++) {
       const a = (i / kinds.length) * Math.PI * 2;
-      this.enemyManager.spawnEnemy(
+      const minion = this.enemyManager.spawnEnemy(
         kinds[i],
         fac.x + Math.cos(a) * (fac.radius + 1.5),
         fac.z + Math.sin(a) * (fac.radius + 1.5),
         hpMult,
         dmgMult,
       );
+      minion.speed *= diff.enemySpeedMult;
     }
   }
 
@@ -1304,6 +1398,20 @@ export class GameEngine {
       this.player.z,
     );
 
+    const minimapEnemies: MinimapEnemyDot[] = [];
+    for (let i = 0; i < this.enemyManager.enemies.length; i++) {
+      const e = this.enemyManager.enemies[i];
+      if (e.hp <= 0) continue;
+      minimapEnemies.push({
+        x: e.x,
+        z: e.z,
+        isElite: e.isElite,
+        isBoss: e.isBoss,
+      });
+    }
+    const isLowHp =
+      this.player.hp > 0 && this.player.hp / Math.max(1, this.player.maxHp) <= 0.3;
+
     const snapshot: HudSnapshot = {
       phase: this.phase,
       mode: this.mode,
@@ -1325,6 +1433,9 @@ export class GameEngine {
       boss: this.enemyManager.getActiveBossHud(),
       nearbyFacility,
       facilities: this.facilityManager.getStates(),
+      minimapEnemies,
+      cameraZoom: this.saveData.settings.cameraDistance,
+      isLowHp,
       bannerText: this.bannerTimer > 0 ? this.bannerText : undefined,
       bannerColor: this.bannerTimer > 0 ? this.bannerColor : undefined,
       upgradeCards:

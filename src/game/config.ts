@@ -1,5 +1,6 @@
 import type {
   BossConfig,
+  CustomDifficultyConfig,
   DifficultyId,
   FacilityConfig,
   GameSettings,
@@ -26,6 +27,11 @@ import type {
 /** 地图总边长（-80 ~ +80） */
 export const WORLD_SIZE = 160;
 export const WORLD_HALF_SIZE = WORLD_SIZE / 2;
+
+/** 视野缩放倍率范围常量（基准镜距 27m） */
+export const MIN_CAMERA_ZOOM = 0.55;
+export const MAX_CAMERA_ZOOM = 2.0;
+export const DEFAULT_CAMERA_ZOOM = 1.0;
 
 /** 技能最大栏位与召唤栏位限制 */
 export const MAX_SKILL_SLOTS = 4;
@@ -508,7 +514,7 @@ export const ZONES: ZoneInfo[] = [
     minX: -80,
     maxX: -24,
     minZ: -24,
-    maxZ: 28,
+    maxZ: 24,
     dangerLevel: 3,
     description: '火花四溅的锻造工坊区，被腐化的铁匠熔炉等待忍者净化。',
   },
@@ -521,7 +527,7 @@ export const ZONES: ZoneInfo[] = [
     minX: 24,
     maxX: 80,
     minZ: -24,
-    maxZ: 28,
+    maxZ: 24,
     dangerLevel: 3,
     description: '青瓦碧树环绕的古刹高台，敲响翡翠古钟可召唤全队强力祝福。',
   },
@@ -680,20 +686,28 @@ export const BOSSES: Record<'boss_samukai' | 'boss_pythor' | 'boss_garmadon', Bo
 // 难度倍率系数
 // ============================================================
 
-export const DIFFICULTY_MODIFIERS: Record<
-  DifficultyId,
-  {
-    name: string;
-    enemyHpMult: number;
-    enemyDamageMult: number;
-    spawnRateMult: number;
-    studsMult: number;
-  }
-> = {
+export interface ResolvedDifficultyModifiers {
+  name: string;
+  enemyHpMult: number;
+  enemyDamageMult: number;
+  enemySpeedMult: number;
+  spawnRateMult: number;
+  studsMult: number;
+}
+
+export const DEFAULT_CUSTOM_DIFFICULTY: CustomDifficultyConfig = {
+  enemyHpMult: 1.0,
+  enemyDamageMult: 1.0,
+  enemySpeedMult: 1.0,
+  spawnRateMult: 1.0,
+};
+
+export const DIFFICULTY_MODIFIERS: Record<DifficultyId, ResolvedDifficultyModifiers> = {
   standard: {
     name: '标准忍者',
     enemyHpMult: 1.0,
     enemyDamageMult: 1.0,
+    enemySpeedMult: 1.0,
     spawnRateMult: 1.0,
     studsMult: 1.0,
   },
@@ -701,10 +715,45 @@ export const DIFFICULTY_MODIFIERS: Record<
     name: '大师炼狱',
     enemyHpMult: 1.45,
     enemyDamageMult: 1.35,
+    enemySpeedMult: 1.12,
     spawnRateMult: 1.25,
     studsMult: 1.5,
   },
+  custom: {
+    name: '自定义',
+    enemyHpMult: 1.0,
+    enemyDamageMult: 1.0,
+    enemySpeedMult: 1.0,
+    spawnRateMult: 1.0,
+    studsMult: 1.0,
+  },
 };
+
+/** 解析实际生效的难度倍率（含自定义档动态计算 Studs 收益） */
+export function resolveDifficultyModifiers(
+  id: DifficultyId,
+  custom?: CustomDifficultyConfig,
+): ResolvedDifficultyModifiers {
+  if (id !== 'custom') {
+    return DIFFICULTY_MODIFIERS[id];
+  }
+  const c = custom ?? DEFAULT_CUSTOM_DIFFICULTY;
+  const hp = Math.max(0.5, Math.min(3.0, c.enemyHpMult));
+  const dmg = Math.max(0.5, Math.min(3.0, c.enemyDamageMult));
+  const spd = Math.max(0.7, Math.min(1.8, c.enemySpeedMult));
+  const rate = Math.max(0.5, Math.min(2.5, c.spawnRateMult));
+  const rawStuds = hp * 0.32 + dmg * 0.3 + spd * 0.16 + rate * 0.22;
+  const studsMult = Math.max(0.5, Math.min(2.5, Number(rawStuds.toFixed(2))));
+
+  return {
+    name: '自定义',
+    enemyHpMult: hp,
+    enemyDamageMult: dmg,
+    enemySpeedMult: spd,
+    spawnRateMult: rate,
+    studsMult,
+  };
+}
 
 // ============================================================
 // 局外 Studs 永久天赋（5 项）
@@ -789,6 +838,7 @@ export const DEFAULT_SAVE_DATA: MetaSaveData = {
     revive: 0,
   },
   settings: { ...DEFAULT_SETTINGS },
+  customDifficulty: { ...DEFAULT_CUSTOM_DIFFICULTY },
   records: {
     boss_10m: {
       bestTimeSec: 0,

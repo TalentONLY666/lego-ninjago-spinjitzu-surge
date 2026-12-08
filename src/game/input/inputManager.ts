@@ -18,6 +18,8 @@ export class InputManager {
   private pickCardIndex: 0 | 1 | 2 | null = null;
   private rerollPressed = false;
   private zoomDelta = 0;
+  private resetZoomPressed = false;
+  private lastPinchDist: number | null = null;
 
   // 虚拟摇杆状态
   private touchMode: TouchMode = 'auto';
@@ -138,6 +140,7 @@ export class InputManager {
       pickCardIndex: this.pickCardIndex,
       rerollPressed: this.rerollPressed,
       zoomDelta: this.zoomDelta,
+      resetZoomPressed: this.resetZoomPressed,
     };
 
     // 清零一次性边沿触发量
@@ -149,6 +152,7 @@ export class InputManager {
     this.pickCardIndex = null;
     this.rerollPressed = false;
     this.zoomDelta = 0;
+    this.resetZoomPressed = false;
 
     return state;
   }
@@ -163,6 +167,10 @@ export class InputManager {
     window.removeEventListener('blur', this.onWindowBlur);
     window.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('pointerdown', this.onGlobalPointerDown);
+    window.removeEventListener('touchstart', this.onTouchPinchStart);
+    window.removeEventListener('touchmove', this.onTouchPinchMove);
+    window.removeEventListener('touchend', this.onTouchPinchEnd);
+    window.removeEventListener('touchcancel', this.onTouchPinchEnd);
 
     this.container.classList.remove('has-touch-controls');
     this.touchLayer.remove();
@@ -237,6 +245,18 @@ export class InputManager {
       case 'KeyR':
         this.rerollPressed = true;
         break;
+      case 'Equal':
+      case 'NumpadAdd':
+        this.zoomDelta -= 0.14;
+        break;
+      case 'Minus':
+      case 'NumpadSubtract':
+        this.zoomDelta += 0.14;
+        break;
+      case 'Digit0':
+      case 'Numpad0':
+        this.resetZoomPressed = true;
+        break;
       default:
         break;
     }
@@ -259,7 +279,41 @@ export class InputManager {
     }
     const dir = Math.sign(e.deltaY);
     if (dir !== 0) {
-      this.zoomDelta += dir * 0.06;
+      this.zoomDelta += dir * 0.08;
+    }
+  };
+
+  private readonly onTouchPinchStart = (e: TouchEvent): void => {
+    if (!this.inGame || e.touches.length !== 2) {
+      this.lastPinchDist = null;
+      return;
+    }
+    const t0 = e.touches[0];
+    const t1 = e.touches[1];
+    this.lastPinchDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+  };
+
+  private readonly onTouchPinchMove = (e: TouchEvent): void => {
+    if (!this.inGame || e.touches.length !== 2) {
+      this.lastPinchDist = null;
+      return;
+    }
+    const t0 = e.touches[0];
+    const t1 = e.touches[1];
+    const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+    if (this.lastPinchDist !== null && dist > 10) {
+      const diff = dist - this.lastPinchDist;
+      if (Math.abs(diff) > 1.5) {
+        // 双指张开拉近(-)、双指捏合拉远(+)
+        this.zoomDelta -= diff * 0.0055;
+      }
+    }
+    this.lastPinchDist = dist;
+  };
+
+  private readonly onTouchPinchEnd = (e: TouchEvent): void => {
+    if (e.touches.length < 2) {
+      this.lastPinchDist = null;
     }
   };
 
@@ -284,6 +338,10 @@ export class InputManager {
     window.addEventListener('blur', this.onWindowBlur);
     window.addEventListener('wheel', this.onWheel, { passive: true });
     window.addEventListener('pointerdown', this.onGlobalPointerDown, { passive: true });
+    window.addEventListener('touchstart', this.onTouchPinchStart, { passive: true });
+    window.addEventListener('touchmove', this.onTouchPinchMove, { passive: true });
+    window.addEventListener('touchend', this.onTouchPinchEnd, { passive: true });
+    window.addEventListener('touchcancel', this.onTouchPinchEnd, { passive: true });
   }
 
   // ------------------------------------------------------------

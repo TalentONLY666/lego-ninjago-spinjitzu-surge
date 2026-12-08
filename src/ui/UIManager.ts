@@ -4,6 +4,7 @@
 
 import type * as THREE from 'three';
 import type {
+  CustomDifficultyConfig,
   DamageNumberEvent,
   DifficultyId,
   GameMode,
@@ -12,6 +13,8 @@ import type {
   HudSnapshot,
   MetaSaveData,
   NinjaId,
+  PlayerDamageInfo,
+  PlayerState,
   UpgradeTalentId,
 } from '../game/types';
 import { GameHudView } from './hud';
@@ -31,6 +34,10 @@ export interface UICallbacks {
   onToggleMap(): void;
   onTogglePause(): void;
   onUpdateSettings(settings: GameSettings): void;
+  onUpdateCustomDifficulty(partial: Partial<CustomDifficultyConfig>): void;
+  onResetCustomDifficulty(): void;
+  onZoomStep(delta: number): void;
+  onZoomReset(): void;
   onUpgradeTalent(id: UpgradeTalentId): void;
   onRefundTalents(): void;
   onPlayUiSfx?: () => void;
@@ -62,6 +69,8 @@ export class UIManager {
 
     this.mainMenu = new MainMenuView(this.root, initialSave, {
       onStartRun: (mode, diff, ninja) => this.callbacks.onStartRun(mode, diff, ninja),
+      onUpdateCustomDifficulty: (partial) => this.callbacks.onUpdateCustomDifficulty(partial),
+      onResetCustomDifficulty: () => this.callbacks.onResetCustomDifficulty(),
       onUpgradeTalent: (id) => this.callbacks.onUpgradeTalent(id),
       onRefundTalents: () => this.callbacks.onRefundTalents(),
       onOpenManual: () => this.openManual(0),
@@ -72,6 +81,8 @@ export class UIManager {
     this.hud = new GameHudView(this.root, {
       onToggleMap: () => this.callbacks.onToggleMap(),
       onTogglePause: () => this.callbacks.onTogglePause(),
+      onZoomStep: (delta) => this.callbacks.onZoomStep(delta),
+      onZoomReset: () => this.callbacks.onZoomReset(),
       onUiClick: playUi,
     });
 
@@ -146,6 +157,21 @@ export class UIManager {
   ): void {
     if (!this.showDamageNumbers) return;
     this.hud.spawnDamageNumber(evt, camera, width, height);
+  }
+
+  /** 触发屏幕与血条受击反馈 */
+  public triggerHitFeedback(info: PlayerDamageInfo): void {
+    this.hud.triggerHitFeedback(info);
+  }
+
+  /** 更新角色头顶微型红血条 */
+  public updateWorldPlayerHp(
+    player: PlayerState,
+    camera: THREE.Camera,
+    width: number,
+    height: number
+  ): void {
+    this.hud.updateWorldPlayerHp(player, camera, width, height);
   }
 
   /** 驱动飘字上升淡出动画 */

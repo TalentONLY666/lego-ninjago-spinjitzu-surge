@@ -637,17 +637,272 @@
   font-weight: 700;
 }
 
-/* 右上角：街区、按钮、计时与战绩 */
-.hud-top-right {
+/* 右上角：街区、实时小地图与缩放控件栈 */
+.hud-top-right-stack {
   position: absolute;
   top: 14px;
   right: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.hud-top-right {
+  position: relative;
   padding: 10px 13px;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 6px;
   min-width: 225px;
+}
+
+.hud-minimap-box {
+  position: relative;
+  width: 156px;
+  height: 156px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1.5px solid rgba(251, 191, 36, 0.55);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.hud-minimap-box canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.hud-minimap-caption {
+  position: absolute;
+  bottom: 3px;
+  left: 5px;
+  font-size: 9px;
+  font-weight: 800;
+  color: rgba(254, 240, 138, 0.9);
+  text-shadow: 0 1px 2px #000;
+  pointer-events: none;
+}
+
+.hud-zoom-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  pointer-events: auto;
+}
+
+.hud-zoom-btn {
+  padding: 2px 7px;
+  font-size: 12px;
+  font-weight: 900;
+  border-radius: 6px;
+  min-width: 26px;
+}
+
+.hud-zoom-btn.is-mid {
+  min-width: 44px;
+  font-size: 11px;
+  color: #fde047;
+}
+
+/* 全屏受击红闪 & 残血脉冲暗角 */
+.hud-damage-flash {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 16;
+  opacity: 0;
+}
+
+.hud-damage-flash.is-hp-hit {
+  box-shadow: inset 0 0 90px 26px rgba(239, 68, 68, 0.72);
+  background: radial-gradient(circle, transparent 58%, rgba(220, 38, 38, 0.25) 100%);
+  animation: hitFlashRed 0.34s ease-out forwards;
+}
+
+.hud-damage-flash.is-shield-hit {
+  box-shadow: inset 0 0 70px 18px rgba(34, 211, 238, 0.52);
+  animation: hitFlashShield 0.28s ease-out forwards;
+}
+
+.hud-low-hp-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 15;
+  box-shadow: inset 0 0 110px 30px rgba(185, 28, 28, 0.78);
+  background: radial-gradient(circle, transparent 52%, rgba(127, 29, 29, 0.34) 100%);
+  animation: lowHpVignettePulse 1.05s ease-in-out infinite;
+}
+
+/* 底部居中纯红主血条 */
+.hud-center-hp-wrap {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(390px, calc(100vw - 590px));
+  min-width: 240px;
+  padding: 7px 12px 9px;
+  border-color: rgba(239, 68, 68, 0.65);
+  background: rgba(15, 18, 28, 0.92);
+}
+
+.hud-center-hp-wrap.is-low-hp {
+  border-color: #ef4444;
+  animation: lowHpBarPulse 0.75s ease-in-out infinite;
+}
+
+.hud-center-hp-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.hud-low-hp-tag {
+  font-size: 11px;
+  font-weight: 900;
+  color: #fff;
+  background: #dc2626;
+  padding: 1px 8px;
+  border-radius: 999px;
+  letter-spacing: 0.5px;
+  animation: pulseGold 0.7s infinite;
+}
+
+.hud-center-hp-track {
+  position: relative;
+  height: 20px;
+  border-radius: 999px;
+  background: rgba(24, 12, 16, 0.96);
+  border: 1.5px solid rgba(248, 113, 113, 0.5);
+  overflow: hidden;
+}
+
+.hud-bar-hp-red {
+  background: linear-gradient(90deg, #991b1b 0%, #dc2626 55%, #ef4444 100%);
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.6);
+}
+
+.hud-center-hp-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 900;
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+  pointer-events: none;
+}
+
+/* 角色头顶贴身微型红血条 */
+.hud-world-player-hp {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 58px;
+  padding: 2px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.hud-world-player-hp.is-low-hp {
+  border-color: #ef4444;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.85);
+}
+
+.world-hp-shield-track {
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(15, 23, 42, 0.9);
+  margin-bottom: 2px;
+  overflow: hidden;
+}
+
+.world-hp-shield-fill {
+  height: 100%;
+  background: #38bdf8;
+}
+
+.world-hp-track {
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(30, 10, 14, 0.95);
+  overflow: hidden;
+}
+
+.world-hp-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #dc2626, #f87171);
+}
+
+/* 自定义难度面板 */
+.custom-diff-panel {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(251, 191, 36, 0.32);
+}
+
+.custom-diff-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
+.custom-studs-badge {
+  font-size: 11px;
+  font-weight: 800;
+  color: #fde047;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.custom-diff-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+}
+
+.custom-diff-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+@keyframes hitFlashRed {
+  0% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes hitFlashShield {
+  0% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes lowHpVignettePulse {
+  0%, 100% { opacity: 0.42; }
+  50% { opacity: 0.88; }
+}
+
+@keyframes lowHpBarPulse {
+  0%, 100% { box-shadow: 0 0 12px rgba(220, 38, 38, 0.45); }
+  50% { box-shadow: 0 0 24px rgba(239, 68, 68, 0.95); }
 }
 
 .hud-zone-row {
@@ -1448,9 +1703,24 @@
     width: 215px;
     padding: 8px 10px;
   }
+  .hud-top-right-stack {
+    top: 10px;
+    right: 10px;
+  }
   .hud-top-right {
     min-width: 170px;
     padding: 8px 10px;
+  }
+  .hud-minimap-box {
+    width: 112px;
+    height: 112px;
+  }
+  .hud-center-hp-wrap {
+    width: min(320px, calc(100vw - 24px));
+    bottom: 104px;
+  }
+  .custom-diff-grid {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -1460,6 +1730,11 @@
 
 .has-touch-controls .hud-bottom-right {
   bottom: 118px;
+}
+
+.has-touch-controls .hud-center-hp-wrap {
+  bottom: 16px;
+  width: min(310px, calc(100vw - 380px));
 }
 
 @media (max-height: 500px) {
@@ -1474,6 +1749,17 @@
     right: 232px;
     transform: scale(0.86);
     transform-origin: bottom right;
+  }
+  .has-touch-controls .hud-center-hp-wrap {
+    bottom: auto;
+    top: 10px;
+    width: 220px;
+    min-width: 180px;
+    padding: 5px 8px 6px;
+  }
+  .hud-minimap-box {
+    width: 96px;
+    height: 96px;
   }
   .touch-joystick-base {
     width: 98px;

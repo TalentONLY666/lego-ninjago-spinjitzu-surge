@@ -3,14 +3,16 @@
 // ============================================================
 
 import {
-  DIFFICULTY_MODIFIERS,
+  DEFAULT_CUSTOM_DIFFICULTY,
   META_TALENT_LIST,
   NINJAS,
   NINJA_LIST,
   SKILLS,
   getTalentUpgradeCost,
+  resolveDifficultyModifiers,
 } from '../game/config';
 import type {
+  CustomDifficultyConfig,
   DifficultyId,
   GameMode,
   MetaSaveData,
@@ -20,6 +22,8 @@ import type {
 
 export interface MainMenuCallbacks {
   onStartRun: (mode: GameMode, difficulty: DifficultyId, ninjaId: NinjaId) => void;
+  onUpdateCustomDifficulty: (partial: Partial<CustomDifficultyConfig>) => void;
+  onResetCustomDifficulty: () => void;
   onUpgradeTalent: (id: UpgradeTalentId) => void;
   onRefundTalents: () => void;
   onOpenManual: () => void;
@@ -129,13 +133,14 @@ export class MainMenuView {
               </div>
 
               <div class="diff-row">
-                ${(['standard', 'hard'] as DifficultyId[])
+                ${(['standard', 'hard', 'custom'] as DifficultyId[])
                   .map((diffId) => {
-                    const d = DIFFICULTY_MODIFIERS[diffId];
+                    const d = resolveDifficultyModifiers(diffId, this.saveData.customDifficulty);
                     const selected = this.selectedDifficulty === diffId ? 'is-selected' : '';
+                    const icon = diffId === 'hard' ? '🔥 ' : diffId === 'custom' ? '⚙ ' : '🛡 ';
                     return `
                       <button type="button" class="diff-pill ${selected}" data-diff="${diffId}">
-                        <span>${diffId === 'hard' ? '🔥 ' : '🛡 '}${d.name}</span>
+                        <span>${icon}${d.name}</span>
                         <span style="color:var(--text-dim);font-weight:600;">
                           敌血×${d.enemyHpMult} · Studs×${d.studsMult}
                         </span>
@@ -144,6 +149,8 @@ export class MainMenuView {
                   })
                   .join('')}
               </div>
+
+              ${this.selectedDifficulty === 'custom' ? this.renderCustomDifficultyHtml() : ''}
             </div>
           </div>
 
@@ -331,5 +338,95 @@ export class MainMenuView {
       this.callbacks.onUiClick();
       this.callbacks.onStartRun(this.selectedMode, this.selectedDifficulty, this.selectedNinja);
     });
+
+    this.root.querySelectorAll<HTMLInputElement>('[data-custom-diff]').forEach((input) => {
+      input.addEventListener('input', () => {
+        const key = input.dataset.customDiff as keyof CustomDifficultyConfig;
+        const val = Number(input.value);
+        const valEl = this.root.querySelector<HTMLElement>(`[data-custom-val="${key}"]`);
+        if (valEl) valEl.textContent = `${val.toFixed(2).replace(/\.?0+$/, '')}x`;
+
+        const preview = {
+          ...(this.saveData.customDifficulty ?? DEFAULT_CUSTOM_DIFFICULTY),
+          [key]: val,
+        };
+        this.saveData = {
+          ...this.saveData,
+          customDifficulty: preview,
+        };
+        const resolved = resolveDifficultyModifiers('custom', preview);
+        const studsEl = this.root.querySelector<HTMLElement>('[data-custom-studs]');
+        if (studsEl) studsEl.textContent = `Studs 收益 ×${resolved.studsMult}`;
+        const customPillMeta = this.root.querySelector<HTMLElement>(
+          '[data-diff="custom"] span:last-child',
+        );
+        if (customPillMeta) {
+          customPillMeta.textContent = `敌血×${resolved.enemyHpMult} · Studs×${resolved.studsMult}`;
+        }
+      });
+
+      input.addEventListener('change', () => {
+        const key = input.dataset.customDiff as keyof CustomDifficultyConfig;
+        this.callbacks.onUpdateCustomDifficulty({ [key]: Number(input.value) });
+      });
+    });
+
+    this.root.querySelector('[data-custom-reset]')?.addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      this.callbacks.onResetCustomDifficulty();
+    });
+  }
+
+  private renderCustomDifficultyHtml(): string {
+    const c = this.saveData.customDifficulty ?? DEFAULT_CUSTOM_DIFFICULTY;
+    const resolved = resolveDifficultyModifiers('custom', c);
+    const sliders: Array<{
+      key: keyof CustomDifficultyConfig;
+      label: string;
+      min: number;
+      max: number;
+      step: number;
+      val: number;
+    }> = [
+      { key: 'enemyHpMult', label: '怪物血量', min: 0.5, max: 3.0, step: 0.1, val: c.enemyHpMult },
+      { key: 'enemyDamageMult', label: '怪物伤害', min: 0.5, max: 3.0, step: 0.1, val: c.enemyDamageMult },
+      { key: 'enemySpeedMult', label: '怪物移速', min: 0.7, max: 1.8, step: 0.05, val: c.enemySpeedMult },
+      { key: 'spawnRateMult', label: '刷怪速率', min: 0.5, max: 2.5, step: 0.1, val: c.spawnRateMult },
+    ];
+
+    return `
+      <div class="custom-diff-panel">
+        <div class="custom-diff-head">
+          <span style="font-weight:800;color:#fde68a;">⚙ 自定义难度微调</span>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="custom-studs-badge" data-custom-studs>Studs 收益 ×${resolved.studsMult}</span>
+            <button type="button" class="btn-lego" style="padding:3px 8px;font-size:11px;" data-custom-reset>恢复默认</button>
+          </div>
+        </div>
+        <div class="custom-diff-grid">
+          ${sliders
+            .map(
+              (s) => `
+              <label class="custom-diff-item">
+                <div style="display:flex;justify-content:space-between;font-size:11px;">
+                  <span>${s.label}</span>
+                  <strong style="color:#fde047;" data-custom-val="${s.key}">${s.val.toFixed(2).replace(/\.?0+$/, '')}x</strong>
+                </div>
+                <input
+                  type="range"
+                  class="setting-range"
+                  min="${s.min}"
+                  max="${s.max}"
+                  step="${s.step}"
+                  value="${s.val}"
+                  data-custom-diff="${s.key}"
+                />
+              </label>
+            `,
+            )
+            .join('')}
+        </div>
+      </div>
+    `;
   }
 }

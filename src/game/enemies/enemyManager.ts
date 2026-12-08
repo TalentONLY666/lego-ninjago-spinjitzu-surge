@@ -6,6 +6,7 @@ import type {
   EnemyKind,
   EnemyState,
   NinjaId,
+  PlayerDamageInfo,
   PlayerState,
   WorldQuery,
 } from '../types';
@@ -21,11 +22,11 @@ const ENEMY_SPECS: Record<
   Exclude<EnemyKind, 'boss_samukai' | 'boss_pythor' | 'boss_garmadon'>,
   EnemyBaseSpec
 > = {
-  skeleton: { hp: 38, speed: 3.4, damage: 10, radius: 0.55 },
-  serpentine: { hp: 32, speed: 4.35, damage: 9, radius: 0.52 },
-  stone_charger: { hp: 88, speed: 2.8, damage: 18, radius: 0.72 },
-  bone_archer: { hp: 34, speed: 3.1, damage: 12, radius: 0.54 },
-  shadow_elite: { hp: 195, speed: 3.9, damage: 22, radius: 0.85 },
+  skeleton: { hp: 48, speed: 3.75, damage: 13, radius: 0.55 },
+  serpentine: { hp: 40, speed: 4.8, damage: 12, radius: 0.52 },
+  stone_charger: { hp: 110, speed: 3.1, damage: 23, radius: 0.72 },
+  bone_archer: { hp: 43, speed: 3.4, damage: 16, radius: 0.54 },
+  shadow_elite: { hp: 245, speed: 4.3, damage: 29, radius: 0.85 },
 };
 
 const ELEMENT_COLORS: Record<ElementType, string> = {
@@ -331,7 +332,7 @@ export class EnemyManager {
     player: PlayerState,
     world: WorldQuery,
     callbacks: CombatCallbacks,
-    onPlayerDamaged: (amount: number) => void,
+    onPlayerDamaged: (info: PlayerDamageInfo) => void,
     onPlayerRevived: () => void,
   ): void {
     this.elapsedSec += dt;
@@ -618,7 +619,7 @@ export class EnemyManager {
     chillFactor: number,
     player: PlayerState,
     callbacks: CombatCallbacks,
-    onPlayerDamaged: (amount: number) => void,
+    onPlayerDamaged: (info: PlayerDamageInfo) => void,
     onPlayerRevived: () => void,
   ): void {
     const state = this.bossStates.get(boss.id);
@@ -927,7 +928,7 @@ export class EnemyManager {
     player: PlayerState,
     world: WorldQuery,
     callbacks: CombatCallbacks,
-    onPlayerDamaged: (amount: number) => void,
+    onPlayerDamaged: (info: PlayerDamageInfo) => void,
     onPlayerRevived: () => void,
   ): void {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
@@ -970,26 +971,35 @@ export class EnemyManager {
     amount: number,
     player: PlayerState,
     callbacks: CombatCallbacks,
-    onPlayerDamaged: (amount: number) => void,
+    onPlayerDamaged: (info: PlayerDamageInfo) => void,
     onPlayerRevived: () => void,
   ): void {
     if (player.invulnTimer > 0 || player.hp <= 0) return;
 
-    let remaining = Math.max(1, Math.round(amount));
+    const totalDamage = Math.max(1, Math.round(amount));
+    let remaining = totalDamage;
+    let shieldLost = 0;
     if (player.shield > 0) {
-      const absorbed = Math.min(player.shield, remaining);
-      player.shield -= absorbed;
-      remaining -= absorbed;
+      shieldLost = Math.min(player.shield, remaining);
+      player.shield -= shieldLost;
+      remaining -= shieldLost;
     }
 
+    let hpLost = 0;
     if (remaining > 0) {
+      const prevHp = player.hp;
       player.hp = Math.max(0, player.hp - remaining);
+      hpLost = Math.max(0, Math.round(prevHp - player.hp));
     }
 
-    player.invulnTimer = 0.55;
-    callbacks.onPlaySfx('hurt');
-    callbacks.onScreenShake(0.26);
-    onPlayerDamaged(amount);
+    player.invulnTimer = 0.42;
+    callbacks.onPlaySfx(hpLost > 0 ? 'hurt' : 'shield_hit');
+    callbacks.onScreenShake(hpLost > 0 ? 0.34 : 0.16);
+    onPlayerDamaged({
+      totalDamage,
+      hpLost,
+      shieldLost: Math.round(shieldLost),
+    });
 
     if (player.hp <= 0 && player.revivesLeft > 0) {
       player.revivesLeft -= 1;

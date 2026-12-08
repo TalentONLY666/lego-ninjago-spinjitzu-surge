@@ -69,7 +69,7 @@ export class FacilityManager {
         ringMat,
       );
       ringMesh.rotation.x = -Math.PI * 0.5;
-      ringMesh.position.y = 0.06;
+      ringMesh.position.y = 0.165;
 
       // 地面充能进度内环
       const progressMat = this.trackMat(
@@ -86,7 +86,7 @@ export class FacilityManager {
         progressMat,
       );
       progressRing.rotation.x = -Math.PI * 0.5;
-      progressRing.position.y = 0.05;
+      progressRing.position.y = 0.158;
       progressRing.scale.setScalar(0.01);
 
       // 远景导引光柱

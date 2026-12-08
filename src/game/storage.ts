@@ -3,13 +3,17 @@
 // ============================================================
 
 import {
+  DEFAULT_CUSTOM_DIFFICULTY,
   DEFAULT_SAVE_DATA,
   DEFAULT_SETTINGS,
+  MAX_CAMERA_ZOOM,
   META_TALENTS,
+  MIN_CAMERA_ZOOM,
   SAVE_STORAGE_KEY,
   getTalentUpgradeCost,
 } from './config';
 import type {
+  CustomDifficultyConfig,
   GameMode,
   GameSettings,
   MetaSaveData,
@@ -27,6 +31,7 @@ function cloneDefaultSave(): MetaSaveData {
     studs: DEFAULT_SAVE_DATA.studs,
     talents: { ...DEFAULT_SAVE_DATA.talents },
     settings: { ...DEFAULT_SETTINGS },
+    customDifficulty: { ...DEFAULT_CUSTOM_DIFFICULTY },
     records: {
       boss_10m: { ...DEFAULT_SAVE_DATA.records.boss_10m },
       endless: { ...DEFAULT_SAVE_DATA.records.endless },
@@ -73,6 +78,11 @@ export class StorageManager {
       if (obj.settings && typeof obj.settings === 'object') {
         const s = obj.settings as Record<string, unknown>;
         base.settings = this.sanitizeSettings(s);
+      }
+
+      if (obj.customDifficulty && typeof obj.customDifficulty === 'object') {
+        const c = obj.customDifficulty as Record<string, unknown>;
+        base.customDifficulty = this.sanitizeCustomDifficulty(c);
       }
 
       if (obj.records && typeof obj.records === 'object') {
@@ -186,11 +196,51 @@ export class StorageManager {
       ...partial,
       sfxVolume: clamp(partial.sfxVolume ?? data.settings.sfxVolume, 0, 1),
       bgmVolume: clamp(partial.bgmVolume ?? data.settings.bgmVolume, 0, 1),
-      cameraDistance: clamp(partial.cameraDistance ?? data.settings.cameraDistance, 0.7, 1.4),
+      cameraDistance: clamp(
+        partial.cameraDistance ?? data.settings.cameraDistance,
+        MIN_CAMERA_ZOOM,
+        MAX_CAMERA_ZOOM,
+      ),
     };
     const next: MetaSaveData = {
       ...data,
       settings: merged,
+    };
+    this.save(next);
+    return next;
+  }
+
+  /** 更新并保存自定义难度滑块配置 */
+  public updateCustomDifficulty(
+    data: MetaSaveData,
+    partial: Partial<CustomDifficultyConfig>,
+  ): MetaSaveData {
+    const prev = data.customDifficulty ?? DEFAULT_CUSTOM_DIFFICULTY;
+    const merged: CustomDifficultyConfig = {
+      enemyHpMult: Number(clamp(partial.enemyHpMult ?? prev.enemyHpMult, 0.5, 3.0).toFixed(2)),
+      enemyDamageMult: Number(
+        clamp(partial.enemyDamageMult ?? prev.enemyDamageMult, 0.5, 3.0).toFixed(2),
+      ),
+      enemySpeedMult: Number(
+        clamp(partial.enemySpeedMult ?? prev.enemySpeedMult, 0.7, 1.8).toFixed(2),
+      ),
+      spawnRateMult: Number(
+        clamp(partial.spawnRateMult ?? prev.spawnRateMult, 0.5, 2.5).toFixed(2),
+      ),
+    };
+    const next: MetaSaveData = {
+      ...data,
+      customDifficulty: merged,
+    };
+    this.save(next);
+    return next;
+  }
+
+  /** 恢复默认自定义难度配置 */
+  public resetCustomDifficulty(data: MetaSaveData): MetaSaveData {
+    const next: MetaSaveData = {
+      ...data,
+      customDifficulty: { ...DEFAULT_CUSTOM_DIFFICULTY },
     };
     this.save(next);
     return next;
@@ -208,7 +258,7 @@ export class StorageManager {
         : def.bgmVolume;
     const cameraDistance =
       typeof raw.cameraDistance === 'number' && Number.isFinite(raw.cameraDistance)
-        ? clamp(raw.cameraDistance, 0.7, 1.4)
+        ? clamp(raw.cameraDistance, MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM)
         : def.cameraDistance;
 
     return {
@@ -225,6 +275,18 @@ export class StorageManager {
         raw.showTouchControls === 'off'
           ? raw.showTouchControls
           : def.showTouchControls,
+    };
+  }
+
+  private sanitizeCustomDifficulty(raw: Record<string, unknown>): CustomDifficultyConfig {
+    const def = DEFAULT_CUSTOM_DIFFICULTY;
+    const num = (v: unknown, min: number, max: number, fallback: number): number =>
+      typeof v === 'number' && Number.isFinite(v) ? Number(clamp(v, min, max).toFixed(2)) : fallback;
+    return {
+      enemyHpMult: num(raw.enemyHpMult, 0.5, 3.0, def.enemyHpMult),
+      enemyDamageMult: num(raw.enemyDamageMult, 0.5, 3.0, def.enemyDamageMult),
+      enemySpeedMult: num(raw.enemySpeedMult, 0.7, 1.8, def.enemySpeedMult),
+      spawnRateMult: num(raw.spawnRateMult, 0.5, 2.5, def.spawnRateMult),
     };
   }
 

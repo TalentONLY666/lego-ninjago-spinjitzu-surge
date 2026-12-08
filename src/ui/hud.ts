@@ -11,11 +11,16 @@ import {
   SKILLS,
   SUPPORTS,
   SYNERGIES,
+  WORLD_HALF_SIZE,
+  WORLD_SIZE,
+  ZONES,
 } from '../game/config';
 import type {
   DamageNumberEvent,
   FacilityState,
   HudSnapshot,
+  PlayerDamageInfo,
+  PlayerState,
   SkillSlotState,
   SupportState,
 } from '../game/types';
@@ -23,6 +28,8 @@ import type {
 export interface HudCallbacks {
   onToggleMap: () => void;
   onTogglePause: () => void;
+  onZoomStep: (delta: number) => void;
+  onZoomReset: () => void;
   onUiClick: () => void;
 }
 
@@ -66,20 +73,36 @@ export class GameHudView {
   private avatarEl!: HTMLDivElement;
   private ninjaNameEl!: HTMLSpanElement;
   private lvEl!: HTMLSpanElement;
-  private shieldTrackEl!: HTMLDivElement;
-  private shieldFillEl!: HTMLDivElement;
-  private hpFillEl!: HTMLDivElement;
-  private hpTextEl!: HTMLSpanElement;
   private xpFillEl!: HTMLDivElement;
   private reviveEl!: HTMLSpanElement;
   private spinBadgeEl!: HTMLSpanElement;
   private spinFillEl!: HTMLDivElement;
 
-  // 右上角元素引用
+  // 底部居中纯红主血条 & 受击/残血反馈层
+  private centerHpWrapEl!: HTMLDivElement;
+  private shieldTrackEl!: HTMLDivElement;
+  private shieldFillEl!: HTMLDivElement;
+  private hpFillEl!: HTMLDivElement;
+  private hpTextEl!: HTMLSpanElement;
+  private lowHpTagEl!: HTMLSpanElement;
+  private damageFlashEl!: HTMLDivElement;
+  private lowHpVignetteEl!: HTMLDivElement;
+  private hitFlashTimeoutId: number | null = null;
+
+  // 角色头顶贴身微型红血条
+  private worldHpEl!: HTMLDivElement;
+  private worldShieldTrackEl!: HTMLDivElement;
+  private worldShieldFillEl!: HTMLDivElement;
+  private worldHpFillEl!: HTMLDivElement;
+
+  // 右上角元素引用 & 实时小地图 & 缩放控件
   private zoneEl!: HTMLSpanElement;
   private timerEl!: HTMLSpanElement;
   private killsEl!: HTMLSpanElement;
   private studsEl!: HTMLSpanElement;
+  private minimapCanvas!: HTMLCanvasElement;
+  private minimapCtx: CanvasRenderingContext2D | null = null;
+  private zoomResetBtn!: HTMLButtonElement;
 
   // 顶部居中 Boss 与横幅
   private bannerEl!: HTMLDivElement;
@@ -133,19 +156,84 @@ export class GameHudView {
   public setVisible(visible: boolean): void {
     this.hudRoot.classList.toggle('hidden', !visible);
     this.dmgLayer.classList.toggle('hidden', !visible);
+    if (!visible) {
+      this.lowHpVignetteEl.classList.add('hidden');
+      this.damageFlashEl.classList.remove('is-hp-hit', 'is-shield-hit');
+      this.worldHpEl.classList.add('hidden');
+    }
+  }
+
+  /** 触发受击屏幕边缘闪光反馈 */
+  public triggerHitFeedback(info: PlayerDamageInfo): void {
+    this.damageFlashEl.classList.remove('is-hp-hit', 'is-shield-hit');
+    // 强制触发回流重播脉冲动画
+    void this.damageFlashEl.offsetWidth;
+    if (info.hpLost > 0) {
+      this.damageFlashEl.classList.add('is-hp-hit');
+    } else if (info.shieldLost > 0) {
+      this.damageFlashEl.classList.add('is-shield-hit');
+    }
+
+    if (this.hitFlashTimeoutId !== null) {
+      window.clearTimeout(this.hitFlashTimeoutId);
+    }
+    this.hitFlashTimeoutId = window.setTimeout(() => {
+      this.damageFlashEl.classList.remove('is-hp-hit', 'is-shield-hit');
+      this.hitFlashTimeoutId = null;
+    }, 340);
+  }
+
+  /** 更新角色头顶 3D 投影微型红血条 */
+  public updateWorldPlayerHp(
+    player: PlayerState,
+    camera: THREE.Camera,
+    width: number,
+    height: number
+  ): void {
+    if (player.hp <= 0) {
+      this.worldHpEl.classList.add('hidden');
+      return;
+    }
+    this.projVec.set(player.x, 2.75, player.z);
+    this.projVec.project(camera);
+    if (this.projVec.z > 1) {
+      this.worldHpEl.classList.add('hidden');
+      return;
+    }
+
+    const sx = (this.projVec.x * 0.5 + 0.5) * width;
+    const sy = (-this.projVec.y * 0.5 + 0.5) * height;
+    const hpPct = player.maxHp > 0 ? Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100)) : 0;
+    const hasShield = player.maxShield > 0 && player.shield > 0;
+    const shPct = hasShield ? Math.min(100, (player.shield / player.maxShield) * 100) : 0;
+
+    this.worldHpEl.classList.remove('hidden');
+    this.worldHpEl.classList.toggle('is-low-hp', hpPct <= 30);
+    this.worldHpEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+    this.worldHpFillEl.style.width = `${hpPct.toFixed(1)}%`;
+    this.worldShieldTrackEl.classList.toggle('hidden', !hasShield);
+    if (hasShield) {
+      this.worldShieldFillEl.style.width = `${shPct.toFixed(1)}%`;
+    }
   }
 
   public update(snapshot: HudSnapshot): void {
     const { player } = snapshot;
     const ninjaCfg = NINJAS[snapshot.ninjaId];
 
-    // 1. 左上角玩家面板
+    // 1. 左上角玩家面板（聚焦等级、经验、复活契约、Q 旋风充能）
     this.avatarEl.style.background = ninjaCfg.color;
     this.avatarEl.style.borderColor = ninjaCfg.accentColor;
     this.avatarEl.textContent = ninjaCfg.name.slice(0, 1);
     this.ninjaNameEl.textContent = ninjaCfg.name;
     this.lvEl.textContent = `LV.${player.level}`;
 
+    this.reviveEl.textContent = player.revivesLeft > 0 ? `契约×${player.revivesLeft}` : '';
+
+    const xpPct = player.xpToNext > 0 ? Math.min(100, (player.xp / player.xpToNext) * 100) : 0;
+    this.xpFillEl.style.width = `${xpPct.toFixed(1)}%`;
+
+    // 底部居中醒目纯红主血条 & 残血脉冲暗角
     const hasShield = player.maxShield > 0 || player.shield > 0;
     this.shieldTrackEl.classList.toggle('hidden', !hasShield);
     if (hasShield) {
@@ -157,13 +245,13 @@ export class GameHudView {
     this.hpFillEl.style.width = `${hpPct.toFixed(1)}%`;
     this.hpTextEl.textContent =
       player.shield > 0
-        ? `HP ${Math.ceil(player.hp)}/${Math.ceil(player.maxHp)} (+${Math.ceil(player.shield)}盾)`
-        : `HP ${Math.ceil(player.hp)}/${Math.ceil(player.maxHp)}`;
+        ? `HP ${Math.ceil(player.hp)} / ${Math.ceil(player.maxHp)} (+${Math.ceil(player.shield)} 护盾)`
+        : `HP ${Math.ceil(player.hp)} / ${Math.ceil(player.maxHp)}`;
 
-    this.reviveEl.textContent = player.revivesLeft > 0 ? `契约×${player.revivesLeft}` : '';
-
-    const xpPct = player.xpToNext > 0 ? Math.min(100, (player.xp / player.xpToNext) * 100) : 0;
-    this.xpFillEl.style.width = `${xpPct.toFixed(1)}%`;
+    const isLowHp = snapshot.isLowHp && snapshot.phase === 'playing';
+    this.centerHpWrapEl.classList.toggle('is-low-hp', snapshot.isLowHp);
+    this.lowHpTagEl.classList.toggle('hidden', !snapshot.isLowHp);
+    this.lowHpVignetteEl.classList.toggle('hidden', !isLowHp);
 
     if (player.spinjitzuActiveTimer > 0) {
       this.spinBadgeEl.textContent = `Q 旋风 ${player.spinjitzuActiveTimer.toFixed(1)}s`;
@@ -183,7 +271,7 @@ export class GameHudView {
       this.spinFillEl.style.width = `${Math.max(0, Math.min(100, player.spinjitzuCharge)).toFixed(1)}%`;
     }
 
-    // 2. 右上角街区与计分板
+    // 2. 右上角街区、计分板、视野缩放 & 实时小地图
     this.zoneEl.textContent = snapshot.zone.name;
     this.zoneEl.style.borderColor = snapshot.zone.themeColor;
     this.timerEl.textContent =
@@ -192,6 +280,8 @@ export class GameHudView {
         : `${formatTimer(snapshot.elapsedSec)} · 无尽`;
     this.killsEl.textContent = `💀 ${snapshot.kills}`;
     this.studsEl.textContent = `${snapshot.studsThisRun}`;
+    this.zoomResetBtn.textContent = `${snapshot.cameraZoom.toFixed(2).replace(/\.?0+$/, '')}x`;
+    this.renderMinimap(snapshot);
 
     // 3. 顶部居中横幅与 Boss 血条
     if (snapshot.bannerText) {
@@ -315,6 +405,10 @@ export class GameHudView {
   }
 
   public dispose(): void {
+    if (this.hitFlashTimeoutId !== null) {
+      window.clearTimeout(this.hitFlashTimeoutId);
+      this.hitFlashTimeoutId = null;
+    }
     this.hudRoot.remove();
     this.dmgLayer.remove();
   }
@@ -325,6 +419,10 @@ export class GameHudView {
 
   private buildDom(): void {
     this.hudRoot.innerHTML = `
+      <!-- 全屏受击红闪 & 残血脉动暗角 -->
+      <div class="hud-damage-flash" data-hud="damage-flash"></div>
+      <div class="hud-low-hp-vignette hidden" data-hud="low-hp-vignette"></div>
+
       <!-- 左上角 -->
       <div class="lego-panel hud-top-left">
         <div class="hud-player-row">
@@ -332,17 +430,10 @@ export class GameHudView {
           <div class="hud-bars-col">
             <div class="hud-name-line">
               <span data-hud="ninja-name">凯</span>
-              <span class="hud-lv-pill" data-hud="lv">LV.1</span>
-            </div>
-            <div class="hud-bar-track is-thin hidden" data-hud="shield-track">
-              <div class="hud-bar-fill hud-bar-shield" data-hud="shield-fill" style="width:0%"></div>
-            </div>
-            <div class="hud-bar-track">
-              <div class="hud-bar-fill hud-bar-hp" data-hud="hp-fill" style="width:100%"></div>
-            </div>
-            <div class="hud-bar-text">
-              <span data-hud="hp-text">HP 120/120</span>
-              <span class="hud-revive-badges" data-hud="revive"></span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span class="hud-revive-badges" data-hud="revive"></span>
+                <span class="hud-lv-pill" data-hud="lv">LV.1</span>
+              </div>
             </div>
             <div class="hud-bar-track is-thin" style="margin-bottom:0;">
               <div class="hud-bar-fill hud-bar-xp" data-hud="xp-fill" style="width:0%"></div>
@@ -357,20 +448,34 @@ export class GameHudView {
         </div>
       </div>
 
-      <!-- 右上角 -->
-      <div class="lego-panel hud-top-right">
-        <div class="hud-zone-row">
-          <span class="hud-zone-pill" data-hud="zone">旋风道场广场</span>
-          <button type="button" class="btn-lego hud-icon-btn" data-hud-btn="map" title="打开战术地图 (Tab)">地图 [Tab]</button>
-          <button type="button" class="btn-lego hud-icon-btn" data-hud-btn="pause" title="暂停与构筑统计 (Esc)">暂停 [Esc]</button>
+      <!-- 右上角：街区、实时小地图与视野缩放 -->
+      <div class="hud-top-right-stack">
+        <div class="lego-panel hud-top-right">
+          <div class="hud-zone-row">
+            <span class="hud-zone-pill" data-hud="zone">旋风道场广场</span>
+            <button type="button" class="btn-lego hud-icon-btn" data-hud-btn="map" title="打开战术地图 (Tab)">地图 [Tab]</button>
+            <button type="button" class="btn-lego hud-icon-btn" data-hud-btn="pause" title="暂停与构筑统计 (Esc)">暂停 [Esc]</button>
+          </div>
+          <div class="hud-stats-row">
+            <span class="hud-timer" data-hud="timer">00:00</span>
+            <span data-hud="kills">💀 0</span>
+            <span style="display:inline-flex;align-items:center;gap:4px;color:#fde047;">
+              <span class="stud-coin-icon" style="width:14px;height:14px;"></span>
+              <span data-hud="studs">0</span>
+            </span>
+          </div>
         </div>
-        <div class="hud-stats-row">
-          <span class="hud-timer" data-hud="timer">00:00</span>
-          <span data-hud="kills">💀 0</span>
-          <span style="display:inline-flex;align-items:center;gap:4px;color:#fde047;">
-            <span class="stud-coin-icon" style="width:14px;height:14px;"></span>
-            <span data-hud="studs">0</span>
-          </span>
+
+        <div class="lego-panel hud-minimap-box" data-hud-btn="minimap-open" title="实时位置与怪物雷达（点击打开全屏战术地图）">
+          <canvas width="156" height="156" data-hud="minimap-canvas"></canvas>
+          <span class="hud-minimap-caption">实时雷达 · Tab放大</span>
+        </div>
+
+        <div class="lego-panel hud-zoom-bar">
+          <span style="font-size:10px;color:var(--text-dim);font-weight:800;">视野</span>
+          <button type="button" class="btn-lego hud-zoom-btn" data-hud-btn="zoom-in" title="拉近视野 (+)">＋</button>
+          <button type="button" class="btn-lego hud-zoom-btn is-mid" data-hud-btn="zoom-reset" title="点击还原默认视角 (0)">1x</button>
+          <button type="button" class="btn-lego hud-zoom-btn" data-hud-btn="zoom-out" title="拉远视野 (-)">－</button>
         </div>
       </div>
 
@@ -386,6 +491,21 @@ export class GameHudView {
             <div class="hud-boss-fill" data-hud="boss-fill" style="width:100%"></div>
           </div>
           <div style="text-align:right;font-size:11px;color:#fecaca;margin-top:3px;font-weight:700;" data-hud="boss-hp-text"></div>
+        </div>
+      </div>
+
+      <!-- 底部居中：醒目纯红主血条 + 护盾 + 生命垂危提示 -->
+      <div class="lego-panel hud-center-hp-wrap" data-hud="center-hp-wrap">
+        <div class="hud-center-hp-head">
+          <span style="font-size:11px;font-weight:900;color:#fca5a5;letter-spacing:0.5px;">❤ 生命值</span>
+          <span class="hud-low-hp-tag hidden" data-hud="low-hp-tag">⚠ 生命垂危</span>
+        </div>
+        <div class="hud-bar-track is-thin hidden" data-hud="shield-track" style="margin-bottom:4px;">
+          <div class="hud-bar-fill hud-bar-shield" data-hud="shield-fill" style="width:0%"></div>
+        </div>
+        <div class="hud-center-hp-track">
+          <div class="hud-bar-fill hud-bar-hp-red" data-hud="hp-fill" style="width:100%"></div>
+          <span class="hud-center-hp-text" data-hud="hp-text">HP 120 / 120</span>
         </div>
       </div>
 
@@ -424,22 +544,50 @@ export class GameHudView {
       return el;
     };
 
+    this.damageFlashEl = q('[data-hud="damage-flash"]');
+    this.lowHpVignetteEl = q('[data-hud="low-hp-vignette"]');
+
     this.avatarEl = q('[data-hud="avatar"]');
     this.ninjaNameEl = q('[data-hud="ninja-name"]');
     this.lvEl = q('[data-hud="lv"]');
-    this.shieldTrackEl = q('[data-hud="shield-track"]');
-    this.shieldFillEl = q('[data-hud="shield-fill"]');
-    this.hpFillEl = q('[data-hud="hp-fill"]');
-    this.hpTextEl = q('[data-hud="hp-text"]');
     this.xpFillEl = q('[data-hud="xp-fill"]');
     this.reviveEl = q('[data-hud="revive"]');
     this.spinBadgeEl = q('[data-hud="spin-badge"]');
     this.spinFillEl = q('[data-hud="spin-fill"]');
 
+    this.centerHpWrapEl = q('[data-hud="center-hp-wrap"]');
+    this.lowHpTagEl = q('[data-hud="low-hp-tag"]');
+    this.shieldTrackEl = q('[data-hud="shield-track"]');
+    this.shieldFillEl = q('[data-hud="shield-fill"]');
+    this.hpFillEl = q('[data-hud="hp-fill"]');
+    this.hpTextEl = q('[data-hud="hp-text"]');
+
     this.zoneEl = q('[data-hud="zone"]');
     this.timerEl = q('[data-hud="timer"]');
     this.killsEl = q('[data-hud="kills"]');
     this.studsEl = q('[data-hud="studs"]');
+    this.minimapCanvas = q<HTMLCanvasElement>('[data-hud="minimap-canvas"]');
+    this.minimapCtx = this.minimapCanvas.getContext('2d');
+    this.zoomResetBtn = q<HTMLButtonElement>('[data-hud-btn="zoom-reset"]');
+
+    // 创建贴身 3D 投影微型血条
+    this.worldHpEl = document.createElement('div');
+    this.worldHpEl.className = 'hud-world-player-hp hidden';
+    this.worldShieldTrackEl = document.createElement('div');
+    this.worldShieldTrackEl.className = 'world-hp-shield-track hidden';
+    this.worldShieldFillEl = document.createElement('div');
+    this.worldShieldFillEl.className = 'world-hp-shield-fill';
+    this.worldShieldTrackEl.appendChild(this.worldShieldFillEl);
+
+    const worldHpTrack = document.createElement('div');
+    worldHpTrack.className = 'world-hp-track';
+    this.worldHpFillEl = document.createElement('div');
+    this.worldHpFillEl.className = 'world-hp-fill';
+    worldHpTrack.appendChild(this.worldHpFillEl);
+
+    this.worldHpEl.appendChild(this.worldShieldTrackEl);
+    this.worldHpEl.appendChild(worldHpTrack);
+    this.dmgLayer.appendChild(this.worldHpEl);
 
     this.bannerEl = q('[data-hud="banner"]');
     this.bossBoxEl = q('[data-hud="boss-box"]');
@@ -520,10 +668,123 @@ export class GameHudView {
       this.callbacks.onUiClick();
       this.callbacks.onToggleMap();
     });
+    q('[data-hud-btn="minimap-open"]').addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      this.callbacks.onToggleMap();
+    });
     q('[data-hud-btn="pause"]').addEventListener('click', () => {
       this.callbacks.onUiClick();
       this.callbacks.onTogglePause();
     });
+    q('[data-hud-btn="zoom-in"]').addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      this.callbacks.onZoomStep(-0.15);
+    });
+    q('[data-hud-btn="zoom-out"]').addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      this.callbacks.onZoomStep(0.15);
+    });
+    this.zoomResetBtn.addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      this.callbacks.onZoomReset();
+    });
+  }
+
+  private renderMinimap(snapshot: HudSnapshot): void {
+    const ctx = this.minimapCtx;
+    if (!ctx) return;
+    const size = this.minimapCanvas.width;
+    const toMap = (wx: number, wz: number): [number, number] => [
+      ((wx + WORLD_HALF_SIZE) / WORLD_SIZE) * size,
+      ((wz + WORLD_HALF_SIZE) / WORLD_SIZE) * size,
+    ];
+
+    ctx.clearRect(0, 0, size, size);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, size, size);
+
+    // 1. 街区底块（先画外圈，最后画中心道场）
+    for (let i = ZONES.length - 1; i >= 0; i--) {
+      const z = ZONES[i];
+      const [x1, y1] = toMap(z.minX, z.minZ);
+      const [x2, y2] = toMap(z.maxX, z.maxZ);
+      ctx.fillStyle = `${z.themeColor}28`;
+      ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+      ctx.strokeStyle = `${z.themeColor}55`;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    }
+
+    // 2. 十字主路
+    const [midX, midY] = toMap(0, 0);
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.25)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(midX, 4);
+    ctx.lineTo(midX, size - 4);
+    ctx.moveTo(4, midY);
+    ctx.lineTo(size - 4, midY);
+    ctx.stroke();
+
+    // 3. 5 处 E 键设施标记
+    for (const f of snapshot.facilities) {
+      const fx = f.type === 'escort_cart' && f.cartX !== undefined ? f.cartX : f.x;
+      const fz = f.type === 'escort_cart' && f.cartZ !== undefined ? f.cartZ : f.z;
+      const [mx, my] = toMap(fx, fz);
+
+      ctx.beginPath();
+      ctx.arc(mx, my, f.state === 'active' ? 4.2 : 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = f.state === 'completed' ? '#64748b' : f.state === 'active' ? '#fde047' : '#38bdf8';
+      ctx.fill();
+      if (f.state !== 'completed') {
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+
+    // 4. 实时怪物点位（普通红点 / 精英橙金点 / Boss 脉冲紫红点）
+    for (let i = 0; i < snapshot.minimapEnemies.length; i++) {
+      const m = snapshot.minimapEnemies[i];
+      const [ex, ey] = toMap(m.x, m.z);
+      if (m.isBoss) {
+        ctx.beginPath();
+        ctx.arc(ex, ey, 5.2, 0, Math.PI * 2);
+        ctx.fillStyle = '#e11d48';
+        ctx.fill();
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      } else if (m.isElite) {
+        ctx.beginPath();
+        ctx.arc(ex, ey, 3.0, 0, Math.PI * 2);
+        ctx.fillStyle = '#fb923c';
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#f87171';
+        ctx.fillRect(ex - 1.3, ey - 1.3, 2.6, 2.6);
+      }
+    }
+
+    // 5. 玩家当前位置与朝向箭头
+    const [px, py] = toMap(snapshot.player.x, snapshot.player.z);
+    ctx.save();
+    ctx.translate(px, py);
+    const angle = Math.atan2(Math.sin(snapshot.player.facing), Math.cos(snapshot.player.facing));
+    // player.facing=atan2(vx, vz): 0 表示 +Z 朝下，PI/2 表示 +X 朝右
+    ctx.rotate(-angle + Math.PI * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(6.5, 0);
+    ctx.lineTo(-4.2, -4.2);
+    ctx.lineTo(-2.2, 0);
+    ctx.lineTo(-4.2, 4.2);
+    ctx.closePath();
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.strokeStyle = '#22c55e';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.restore();
   }
 
   private initDamagePool(): void {

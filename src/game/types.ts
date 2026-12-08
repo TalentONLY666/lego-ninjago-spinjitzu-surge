@@ -6,8 +6,16 @@
 /** 游戏模式：10分钟Boss闯关 | 无尽波次挑战 */
 export type GameMode = 'boss_10m' | 'endless';
 
-/** 难度等级：标准 | 困难 */
-export type DifficultyId = 'standard' | 'hard';
+/** 难度等级：标准 | 困难 | 自定义 */
+export type DifficultyId = 'standard' | 'hard' | 'custom';
+
+/** 自定义难度倍率配置 */
+export interface CustomDifficultyConfig {
+  enemyHpMult: number;
+  enemyDamageMult: number;
+  enemySpeedMult: number;
+  spawnRateMult: number;
+}
 
 /** 可选乐高忍者角色 */
 export type NinjaId = 'kai' | 'jay' | 'zane' | 'cole' | 'lloyd';
@@ -396,7 +404,23 @@ export interface MetaSaveData {
   studs: number;
   talents: Record<UpgradeTalentId, number>;
   settings: GameSettings;
+  customDifficulty: CustomDifficultyConfig;
   records: Record<GameMode, ModeRecord>;
+}
+
+/** 实时小地图敌怪点位 */
+export interface MinimapEnemyDot {
+  x: number;
+  z: number;
+  isElite: boolean;
+  isBoss: boolean;
+}
+
+/** 玩家单次受击结算信息 */
+export interface PlayerDamageInfo {
+  totalDamage: number;
+  hpLost: number;
+  shieldLost: number;
 }
 
 export interface RunSummary {
@@ -433,6 +457,9 @@ export interface HudSnapshot {
   boss: BossHudState | null;
   nearbyFacility: FacilityState | null;
   facilities: FacilityState[];
+  minimapEnemies: MinimapEnemyDot[];
+  cameraZoom: number;
+  isLowHp: boolean;
   bannerText?: string;
   bannerColor?: string;
   upgradeCards?: UpgradeCard[];
@@ -451,6 +478,7 @@ export interface InputState {
   pickCardIndex: 0 | 1 | 2 | null;
   rerollPressed: boolean;
   zoomDelta: number;
+  resetZoomPressed: boolean;
 }
 
 // ------------------------------------------------------------

@@ -48,9 +48,9 @@ export class LegoWorld implements WorldQuery {
     this.root.name = 'LegoWorldRoot';
     this.scene.add(this.root);
 
-    // 暖阳高饱和环境背景与轻量暖雾
+    // 暖阳高饱和环境背景与轻量暖雾（适配拉远广角视野）
     this.scene.background = new THREE.Color('#dbeafe');
-    this.scene.fog = new THREE.FogExp2('#fef3c7', 0.0038);
+    this.scene.fog = new THREE.FogExp2('#fef3c7', 0.002);
 
     // 1. 暖阳光照体系
     this.hemiLight = new THREE.HemisphereLight('#fffbeb', '#475569', 0.9);
@@ -61,8 +61,8 @@ export class LegoWorld implements WorldQuery {
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 5;
-    this.sunLight.shadow.camera.far = 140;
-    const d = 38;
+    this.sunLight.shadow.camera.far = 175;
+    const d = 54;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -153,7 +153,7 @@ export class LegoWorld implements WorldQuery {
     baseGround.receiveShadow = true;
     this.root.add(baseGround);
 
-    // 各个街区专属带乐高圆钉纹理的彩色地砖片
+    // 各个街区专属带乐高圆钉纹理的彩色地砖片（严格齐边拼接 + polygonOffset 消除闪烁）
     const addZonePatch = (
       id: string,
       w: number,
@@ -164,11 +164,15 @@ export class LegoWorld implements WorldQuery {
       accentHex: string,
       repX: number,
       repZ: number,
-      y = 0.015,
+      y = 0.016,
+      polyFactor = -1,
     ) => {
       const mat = this.makeStdMat({
         map: getLegoStudGroundTexture(id, baseHex, accentHex, repX, repZ),
         roughness: 0.72,
+        polygonOffset: true,
+        polygonOffsetFactor: polyFactor,
+        polygonOffsetUnits: polyFactor,
       });
       const mesh = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(w, d)), mat);
       mesh.rotation.x = -Math.PI * 0.5;
@@ -179,36 +183,47 @@ export class LegoWorld implements WorldQuery {
 
     // 北侧樱花灯笼巷 (-80..80, -80..-24)
     addZonePatch('sakura', 160, 56, 0, -52, '#4c3549', '#f472b6', 24, 9);
-    // 西侧凯氏铁匠坊 (-80..-24, -24..28)
-    addZonePatch('forge', 56, 52, -52, 2, '#4a2f2b', '#fb7185', 9, 9);
-    // 东侧翡翠钟楼台 (24..80, -24..28)
-    addZonePatch('bell', 56, 52, 52, 2, '#28453b', '#34d399', 9, 9);
+    // 西侧凯氏铁匠坊 (-80..-24, -24..24) 严格齐边避免与南侧街区重叠
+    addZonePatch('forge', 56, 48, -52, 0, '#4a2f2b', '#fb7185', 9, 8);
+    // 东侧翡翠钟楼台 (24..80, -24..24) 严格齐边避免与南侧街区重叠
+    addZonePatch('bell', 56, 48, 52, 0, '#28453b', '#34d399', 9, 8);
     // 西南陈大师面馆街 (-80..0, 24..80)
     addZonePatch('noodle', 80, 56, -40, 52, '#4d3b2c', '#fb923c', 13, 9);
     // 东南幻影旧港湾 (0..80, 24..80) 港湾石地底板
     addZonePatch('harbor', 80, 56, 40, 52, '#2d4152', '#38bdf8', 13, 9);
-    // 中心旋风道场广场 (-24..24, -24..24) 高优先级略微抬高 0.03
-    addZonePatch('dojo', 48, 48, 0, 0, '#57534e', '#f59e0b', 10, 10, 0.03);
+    // 中心旋风道场广场 (-24..24, -24..24) 独立分层避免与外圈街区打架
+    addZonePatch('dojo', 48, 48, 0, 0, '#57534e', '#f59e0b', 10, 10, 0.03, -2);
 
-    // 十字主干道（乐高浅灰光滑石板大道，贯穿东西南北）
+    // 十字主干道（乐高浅灰光滑石板大道，东西段拆开避让南北主道，彻底消除十字路口 Z-fighting）
     const roadMat = this.makeStdMat({
       map: getLegoStudGroundTexture('road', '#78716c', '#e7e5e4', 2, 24),
       roughness: 0.65,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
     const roadNS = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(8.5, 152)), roadMat);
     roadNS.rotation.x = -Math.PI * 0.5;
-    roadNS.position.set(0, 0.04, 0);
+    roadNS.position.set(0, 0.045, 0);
     roadNS.receiveShadow = true;
 
     const roadEWMat = this.makeStdMat({
-      map: getLegoStudGroundTexture('road_ew', '#78716c', '#e7e5e4', 24, 2),
+      map: getLegoStudGroundTexture('road_ew', '#78716c', '#e7e5e4', 11, 2),
       roughness: 0.65,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
-    const roadEW = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(152, 8.5)), roadEWMat);
-    roadEW.rotation.x = -Math.PI * 0.5;
-    roadEW.position.set(0, 0.04, 2);
-    roadEW.receiveShadow = true;
-    this.root.add(roadNS, roadEW);
+    const roadWest = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(71.75, 8.5)), roadEWMat);
+    roadWest.rotation.x = -Math.PI * 0.5;
+    roadWest.position.set(-40.125, 0.045, 0);
+    roadWest.receiveShadow = true;
+
+    const roadEast = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(71.75, 8.5)), roadEWMat);
+    roadEast.rotation.x = -Math.PI * 0.5;
+    roadEast.position.set(40.125, 0.045, 0);
+    roadEast.receiveShadow = true;
+    this.root.add(roadNS, roadWest, roadEast);
   }
 
   private buildArenaFence(): void {
@@ -258,13 +273,13 @@ export class LegoWorld implements WorldQuery {
     const dojoGroup = new THREE.Group();
     this.root.add(dojoGroup);
 
-    // 抬升地板台基（高度极低 0.08，畅通走入）
+    // 抬升地板台基（底面 0.055 高于道路 0.045，顶面 0.135，无 Z-fighting）
     const floorMat = this.makeStdMat({
       map: getLegoPatternTexture('wood_plank', 6, 6),
       roughness: 0.6,
     });
-    const floor = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(22, 0.1, 22)), floorMat);
-    floor.position.set(0, 0.05, 0);
+    const floor = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(22, 0.08, 22)), floorMat);
+    floor.position.set(0, 0.095, 0);
     floor.receiveShadow = true;
     dojoGroup.add(floor);
 
@@ -275,13 +290,16 @@ export class LegoWorld implements WorldQuery {
       emissiveIntensity: 0.22,
       roughness: 0.3,
       metalness: 0.6,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
     const crestRing = new THREE.Mesh(
       this.trackGeo(new THREE.RingGeometry(2.6, 3.2, 24)),
       crestMat,
     );
     crestRing.rotation.x = -Math.PI * 0.5;
-    crestRing.position.set(0, 0.11, 0);
+    crestRing.position.set(0, 0.142, 0);
     dojoGroup.add(crestRing);
 
     // 四角朱红立柱 + L型角墙（四面留出 10m 宽超大门洞，玩家自由进出不卡门）
@@ -666,7 +684,7 @@ export class LegoWorld implements WorldQuery {
     const g = new THREE.Group();
     this.root.add(g);
 
-    // 碧水波纹海湾（位于东南角外围区 x: 32..79, z: 36..79 作为水景底面，上面架设宽大木栈道与中心码头平台）
+    // 碧水波纹海湾（位于东南角外围区 x: 32..79, z: 36..79 作为水景底面，上面架设齐边无重叠木栈道）
     this.waterTex = getLegoPatternTexture('water_stud', 8, 8);
     const waterMat = this.makeStdMat({
       map: this.waterTex,
@@ -675,6 +693,9 @@ export class LegoWorld implements WorldQuery {
       metalness: 0.15,
       transparent: true,
       opacity: 0.88,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
     });
     this.waterMesh = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(46, 44)), waterMat);
     this.waterMesh.rotation.x = -Math.PI * 0.5;
@@ -682,23 +703,23 @@ export class LegoWorld implements WorldQuery {
     this.waterMesh.receiveShadow = true;
     g.add(this.waterMesh);
 
-    // 宽阔的木栈道连通岸边与 fac_beacon (48, 54) 码头平台（高度 0.12，平整可行走）
+    // 宽阔的木栈道连通岸边与 fac_beacon (48, 54) 码头平台（严格齐边拼接，顶面 y=0.145）
     const dockMat = this.makeStdMat({
       map: getLegoPatternTexture('wood_plank', 5, 5),
       roughness: 0.62,
     });
-    const dockPlatform = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(22, 0.18, 22)), dockMat);
-    dockPlatform.position.set(48, 0.09, 54);
+    const dockPlatform = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(22, 0.08, 22)), dockMat);
+    dockPlatform.position.set(48, 0.105, 54);
     dockPlatform.receiveShadow = true;
     g.add(dockPlatform);
 
-    const bridgeWest = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(16, 0.18, 10)), dockMat);
-    bridgeWest.position.set(30, 0.09, 54);
+    const bridgeWest = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(17, 0.08, 10)), dockMat);
+    bridgeWest.position.set(28.5, 0.105, 54);
     bridgeWest.receiveShadow = true;
     g.add(bridgeWest);
 
-    const bridgeNorth = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(12, 0.18, 16)), dockMat);
-    bridgeNorth.position.set(48, 0.09, 36);
+    const bridgeNorth = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(12, 0.08, 19)), dockMat);
+    bridgeNorth.position.set(48, 0.105, 33.5);
     bridgeNorth.receiveShadow = true;
     g.add(bridgeNorth);
 
@@ -818,8 +839,8 @@ export class LegoWorld implements WorldQuery {
       this.sunLight.shadow.map = null;
     }
     this.scene.fog = isHigh
-      ? new THREE.FogExp2('#fef3c7', 0.0038)
-      : new THREE.FogExp2('#fef3c7', 0.002);
+      ? new THREE.FogExp2('#fef3c7', 0.002)
+      : new THREE.FogExp2('#fef3c7', 0.001);
   }
 
   update(dt: number, playerX: number, playerZ: number): void {

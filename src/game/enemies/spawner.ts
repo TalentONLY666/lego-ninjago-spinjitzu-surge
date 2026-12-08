@@ -1,6 +1,12 @@
-import { BOSSES, DIFFICULTY_MODIFIERS } from '../config';
+import {
+  BOSSES,
+  DEFAULT_CUSTOM_DIFFICULTY,
+  resolveDifficultyModifiers,
+  type ResolvedDifficultyModifiers,
+} from '../config';
 import type {
   CombatCallbacks,
+  CustomDifficultyConfig,
   DifficultyId,
   EnemyKind,
   GameMode,
@@ -20,6 +26,7 @@ const ENDLESS_BOSS_ORDER: Array<
 export class WaveSpawner {
   private mode: GameMode = 'boss_10m';
   private difficulty: DifficultyId = 'standard';
+  private customDifficulty: CustomDifficultyConfig = { ...DEFAULT_CUSTOM_DIFFICULTY };
   private spawnTimer = 0;
 
   private samukaiSpawned = false;
@@ -32,9 +39,16 @@ export class WaveSpawner {
   private endlessBossCount = 0;
   private lastEndlessTier = 0;
 
-  reset(mode: GameMode, difficulty: DifficultyId): void {
+  reset(
+    mode: GameMode,
+    difficulty: DifficultyId,
+    customDifficulty?: CustomDifficultyConfig,
+  ): void {
     this.mode = mode;
     this.difficulty = difficulty;
+    this.customDifficulty = customDifficulty
+      ? { ...customDifficulty }
+      : { ...DEFAULT_CUSTOM_DIFFICULTY };
     this.spawnTimer = 0.6;
 
     this.samukaiSpawned = false;
@@ -48,6 +62,10 @@ export class WaveSpawner {
     this.lastEndlessTier = 0;
   }
 
+  private getDifficultyMods(): ResolvedDifficultyModifiers {
+    return resolveDifficultyModifiers(this.difficulty, this.customDifficulty);
+  }
+
   update(
     dt: number,
     elapsedSec: number,
@@ -57,7 +75,7 @@ export class WaveSpawner {
     enemyManager: EnemyManager,
     callbacks: CombatCallbacks,
   ): { victoryTriggered: boolean } {
-    const diff = DIFFICULTY_MODIFIERS[this.difficulty];
+    const diff = this.getDifficultyMods();
 
     if (this.mode === 'boss_10m') {
       // 检查终极 Boss 加满都是否已被击败
@@ -74,31 +92,33 @@ export class WaveSpawner {
         }
       }
 
-      // 阶段 Boss 节点刷出
+      // 阶段 Boss 节点刷出（适度提高基础强度并应用难度系数）
       if (!this.samukaiSpawned && elapsedSec >= BOSSES.boss_samukai.spawnTimeSec) {
         this.samukaiSpawned = true;
         const pos = this.pickSpawnPoint(playerX, playerZ, world, 17, 21);
-        enemyManager.spawnBoss(
+        const boss = enemyManager.spawnBoss(
           'boss_samukai',
           pos.x,
           pos.z,
-          diff.enemyHpMult,
-          diff.enemyDamageMult,
+          diff.enemyHpMult * 1.15,
+          diff.enemyDamageMult * 1.2,
           callbacks,
         );
+        boss.speed *= diff.enemySpeedMult;
       }
 
       if (!this.pythorSpawned && elapsedSec >= BOSSES.boss_pythor.spawnTimeSec) {
         this.pythorSpawned = true;
         const pos = this.pickSpawnPoint(playerX, playerZ, world, 17, 21);
-        enemyManager.spawnBoss(
+        const boss = enemyManager.spawnBoss(
           'boss_pythor',
           pos.x,
           pos.z,
-          diff.enemyHpMult,
-          diff.enemyDamageMult,
+          diff.enemyHpMult * 1.15,
+          diff.enemyDamageMult * 1.2,
           callbacks,
         );
+        boss.speed *= diff.enemySpeedMult;
       }
 
       if (!this.garmadonSpawned && elapsedSec >= BOSSES.boss_garmadon.spawnTimeSec) {
@@ -108,10 +128,11 @@ export class WaveSpawner {
           'boss_garmadon',
           pos.x,
           pos.z,
-          diff.enemyHpMult,
-          diff.enemyDamageMult,
+          diff.enemyHpMult * 1.15,
+          diff.enemyDamageMult * 1.2,
           callbacks,
         );
+        boss.speed *= diff.enemySpeedMult;
         this.garmadonId = boss.id;
       }
 
@@ -145,14 +166,15 @@ export class WaveSpawner {
 
       const cycleScale = 1 + (this.endlessBossCount - 1) * 0.45;
       const pos = this.pickSpawnPoint(playerX, playerZ, world, 18, 22);
-      enemyManager.spawnBoss(
+      const boss = enemyManager.spawnBoss(
         bossKind,
         pos.x,
         pos.z,
-        diff.enemyHpMult * cycleScale,
-        diff.enemyDamageMult * (1 + (this.endlessBossCount - 1) * 0.18),
+        diff.enemyHpMult * 1.15 * cycleScale,
+        diff.enemyDamageMult * 1.2 * (1 + (this.endlessBossCount - 1) * 0.18),
         callbacks,
       );
+      boss.speed *= diff.enemySpeedMult;
     }
 
     this.updateEndlessWaves(
@@ -174,32 +196,33 @@ export class WaveSpawner {
     world: WorldQuery,
     enemyManager: EnemyManager,
   ): void {
-    const diff = DIFFICULTY_MODIFIERS[this.difficulty];
+    const diff = this.getDifficultyMods();
     const progress = Math.min(1.0, elapsedSec / 600);
-    const maxOnScreen = Math.round(28 + progress * 82);
+    const maxOnScreen = Math.round((30 + progress * 88) * Math.min(1.4, Math.max(0.7, diff.spawnRateMult)));
 
     this.spawnTimer -= dt;
     if (this.spawnTimer > 0) return;
 
-    const baseInterval = Math.max(0.32, 1.15 - progress * 0.78);
+    const baseInterval = Math.max(0.3, 1.08 - progress * 0.75);
     this.spawnTimer = baseInterval / diff.spawnRateMult;
 
     if (enemyManager.enemies.length >= maxOnScreen) return;
 
     const batchSize =
-      elapsedSec < 90 ? 2 : elapsedSec < 270 ? 3 : elapsedSec < 480 ? 4 : 5;
-    const hpMult = diff.enemyHpMult * (1 + progress * 2.1);
-    const dmgMult = diff.enemyDamageMult * (1 + progress * 0.75);
+      elapsedSec < 75 ? 2 : elapsedSec < 240 ? 3 : elapsedSec < 450 ? 4 : 5;
+    const hpMult = diff.enemyHpMult * (1 + progress * 2.2);
+    const dmgMult = diff.enemyDamageMult * (1 + progress * 0.85);
 
     for (let i = 0; i < batchSize; i++) {
       if (enemyManager.enemies.length >= maxOnScreen) break;
       const kind = this.pickBossModeEnemyKind(elapsedSec);
       const isElite =
         kind !== 'shadow_elite' &&
-        elapsedSec > 150 &&
-        Math.random() < 0.04 + progress * 0.06;
+        elapsedSec > 90 &&
+        Math.random() < 0.05 + progress * 0.07;
       const pos = this.pickSpawnPoint(playerX, playerZ, world, 17, 23);
-      enemyManager.spawnEnemy(kind, pos.x, pos.z, hpMult, dmgMult, isElite);
+      const spawned = enemyManager.spawnEnemy(kind, pos.x, pos.z, hpMult, dmgMult, isElite);
+      spawned.speed *= diff.enemySpeedMult;
     }
   }
 
@@ -211,31 +234,31 @@ export class WaveSpawner {
     world: WorldQuery,
     enemyManager: EnemyManager,
   ): void {
-    const diff = DIFFICULTY_MODIFIERS[this.difficulty];
-    // 每 30 秒上限逐步递增，最高约 140
-    const maxOnScreen = Math.min(140, 32 + tier * 6);
+    const diff = this.getDifficultyMods();
+    // 每 30 秒上限逐步递增，最高约 150
+    const maxOnScreen = Math.min(150, Math.round((34 + tier * 6) * Math.min(1.35, Math.max(0.75, diff.spawnRateMult))));
 
     this.spawnTimer -= dt;
     if (this.spawnTimer > 0) return;
 
-    const baseInterval = Math.max(0.22, 1.05 * Math.pow(0.92, tier));
+    const baseInterval = Math.max(0.22, 1.0 * Math.pow(0.92, tier));
     this.spawnTimer = baseInterval / diff.spawnRateMult;
 
     if (enemyManager.enemies.length >= maxOnScreen) return;
 
     const batchSize = Math.min(6, 2 + Math.floor(tier / 3));
     const hpMult =
-      diff.enemyHpMult * (1 + tier * 0.24 + Math.pow(tier, 1.32) * 0.035);
-    const dmgMult = diff.enemyDamageMult * (1 + tier * 0.09);
-    const speedBoost = Math.min(1.45, 1 + tier * 0.025);
+      diff.enemyHpMult * (1 + tier * 0.25 + Math.pow(tier, 1.32) * 0.038);
+    const dmgMult = diff.enemyDamageMult * (1 + tier * 0.1);
+    const speedBoost = Math.min(1.55, 1 + tier * 0.025) * diff.enemySpeedMult;
 
     for (let i = 0; i < batchSize; i++) {
       if (enemyManager.enemies.length >= maxOnScreen) break;
       const kind = this.pickEndlessEnemyKind(tier);
       const isElite =
         kind !== 'shadow_elite' &&
-        tier >= 3 &&
-        Math.random() < Math.min(0.18, 0.03 + tier * 0.01);
+        tier >= 2 &&
+        Math.random() < Math.min(0.2, 0.04 + tier * 0.012);
       const pos = this.pickSpawnPoint(playerX, playerZ, world, 17, 24);
       const spawned = enemyManager.spawnEnemy(
         kind,
@@ -251,24 +274,24 @@ export class WaveSpawner {
 
   private pickBossModeEnemyKind(elapsedSec: number): EnemyKind {
     const r = Math.random();
-    if (elapsedSec < 60) {
-      return r < 0.72 ? 'skeleton' : 'serpentine';
+    if (elapsedSec < 40) {
+      return r < 0.7 ? 'skeleton' : 'serpentine';
     }
-    if (elapsedSec < 140) {
-      if (r < 0.45) return 'skeleton';
-      if (r < 0.8) return 'serpentine';
+    if (elapsedSec < 105) {
+      if (r < 0.44) return 'skeleton';
+      if (r < 0.78) return 'serpentine';
       return 'stone_charger';
     }
-    if (elapsedSec < 260) {
-      if (r < 0.34) return 'skeleton';
-      if (r < 0.62) return 'serpentine';
-      if (r < 0.82) return 'stone_charger';
+    if (elapsedSec < 220) {
+      if (r < 0.32) return 'skeleton';
+      if (r < 0.6) return 'serpentine';
+      if (r < 0.8) return 'stone_charger';
       return 'bone_archer';
     }
-    if (r < 0.28) return 'skeleton';
-    if (r < 0.52) return 'serpentine';
-    if (r < 0.72) return 'stone_charger';
-    if (r < 0.9) return 'bone_archer';
+    if (r < 0.26) return 'skeleton';
+    if (r < 0.5) return 'serpentine';
+    if (r < 0.7) return 'stone_charger';
+    if (r < 0.88) return 'bone_archer';
     return 'shadow_elite';
   }
 
