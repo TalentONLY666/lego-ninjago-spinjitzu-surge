@@ -85,6 +85,7 @@ export type EnemyKind =
   | 'stone_charger'
   | 'bone_archer'
   | 'shadow_elite'
+  | 'treasure_goblin'
   | 'boss_samukai'
   | 'boss_pythor'
   | 'boss_garmadon';
@@ -256,6 +257,10 @@ export interface PlayerState {
   critChance: number;
   magnetRadius: number;
   rerollsLeft: number;
+  frenzyTimer: number;
+  frenzyMaxTimer: number;
+  secondWindCount: number;
+  secondWindCooldown: number;
   mods: Record<ModId, number>;
 }
 
@@ -352,7 +357,7 @@ export interface DamageNumberEvent {
 
 export interface PickupItem {
   id: number;
-  kind: 'xp' | 'stud';
+  kind: 'xp' | 'stud' | 'magnet' | 'heal' | 'frenzy';
   value: number;
   x: number;
   z: number;
@@ -391,6 +396,7 @@ export interface GameSettings {
   cameraDistance: number;
   quality: 'high' | 'low';
   showTouchControls: 'auto' | 'on' | 'off';
+  flowDirectorEnabled: boolean;
 }
 
 export interface ModeRecord {
@@ -414,6 +420,7 @@ export interface MinimapEnemyDot {
   z: number;
   isElite: boolean;
   isBoss: boolean;
+  isTreasure?: boolean;
 }
 
 /** 玩家单次受击结算信息 */
@@ -421,6 +428,18 @@ export interface PlayerDamageInfo {
   totalDamage: number;
   hpLost: number;
   shieldLost: number;
+  sourceName?: string;
+  secondWindTriggered?: boolean;
+}
+
+/** 波浪节奏阶段状态 */
+export type WavePacingKind = 'normal' | 'tide_warning' | 'tide_active' | 'breather';
+
+export interface WavePacingHudState {
+  kind: WavePacingKind;
+  label: string;
+  timeLeftSec: number;
+  color: string;
 }
 
 export interface RunSummary {
@@ -433,6 +452,11 @@ export interface RunSummary {
   kills: number;
   maxCombo: number;
   studsEarned: number;
+  peakDps: number;
+  secondWindCount: number;
+  goblinsKilled: number;
+  defeatedBy?: string;
+  flowDirectorEnabled: boolean;
   skills: SkillSlotState[];
   synergies: SynergyStat[];
   support: SupportId | null;
@@ -460,6 +484,10 @@ export interface HudSnapshot {
   minimapEnemies: MinimapEnemyDot[];
   cameraZoom: number;
   isLowHp: boolean;
+  pacing: WavePacingHudState | null;
+  frenzyTimer: number;
+  frenzyMaxTimer: number;
+  flowDirectorActive: boolean;
   bannerText?: string;
   bannerColor?: string;
   upgradeCards?: UpgradeCard[];

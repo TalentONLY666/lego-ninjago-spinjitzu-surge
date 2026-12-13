@@ -104,7 +104,9 @@ export class GameHudView {
   private minimapCtx: CanvasRenderingContext2D | null = null;
   private zoomResetBtn!: HTMLButtonElement;
 
-  // 顶部居中 Boss 与横幅
+  // 顶部居中 Boss、节奏胶囊与横幅
+  private pacingBadgeEl!: HTMLDivElement;
+  private frenzyBadgeEl!: HTMLDivElement;
   private bannerEl!: HTMLDivElement;
   private bossBoxEl!: HTMLDivElement;
   private bossNameEl!: HTMLSpanElement;
@@ -283,7 +285,23 @@ export class GameHudView {
     this.zoomResetBtn.textContent = `${snapshot.cameraZoom.toFixed(2).replace(/\.?0+$/, '')}x`;
     this.renderMinimap(snapshot);
 
-    // 3. 顶部居中横幅与 Boss 血条
+    // 3. 顶部居中节奏胶囊、黄金狂热、横幅与 Boss 血条
+    if (snapshot.pacing) {
+      this.pacingBadgeEl.classList.remove('hidden');
+      this.pacingBadgeEl.textContent = `${snapshot.pacing.label} · ${Math.ceil(snapshot.pacing.timeLeftSec)}s`;
+      this.pacingBadgeEl.style.borderColor = snapshot.pacing.color;
+      this.pacingBadgeEl.style.color = snapshot.pacing.color;
+    } else {
+      this.pacingBadgeEl.classList.add('hidden');
+    }
+
+    if (snapshot.frenzyTimer > 0) {
+      this.frenzyBadgeEl.classList.remove('hidden');
+      this.frenzyBadgeEl.textContent = `⚡ 黄金狂热 · 冷却减半 ${snapshot.frenzyTimer.toFixed(1)}s`;
+    } else {
+      this.frenzyBadgeEl.classList.add('hidden');
+    }
+
     if (snapshot.bannerText) {
       this.bannerEl.classList.remove('hidden');
       this.bannerEl.textContent = snapshot.bannerText;
@@ -481,6 +499,10 @@ export class GameHudView {
 
       <!-- 顶部居中 -->
       <div class="hud-top-center">
+        <div class="hud-pacing-row">
+          <div class="hud-pacing-pill hidden" data-hud="pacing-pill"></div>
+          <div class="hud-frenzy-pill hidden" data-hud="frenzy-pill"></div>
+        </div>
         <div class="hud-banner hidden" data-hud="banner"></div>
         <div class="lego-panel hud-boss-bar-box hidden" data-hud="boss-box">
           <div class="hud-boss-head">
@@ -589,6 +611,8 @@ export class GameHudView {
     this.worldHpEl.appendChild(worldHpTrack);
     this.dmgLayer.appendChild(this.worldHpEl);
 
+    this.pacingBadgeEl = q('[data-hud="pacing-pill"]');
+    this.frenzyBadgeEl = q('[data-hud="frenzy-pill"]');
     this.bannerEl = q('[data-hud="banner"]');
     this.bossBoxEl = q('[data-hud="boss-box"]');
     this.bossNameEl = q('[data-hud="boss-name"]');
@@ -743,11 +767,21 @@ export class GameHudView {
       }
     }
 
-    // 4. 实时怪物点位（普通红点 / 精英橙金点 / Boss 脉冲紫红点）
+    // 4. 实时怪物点位（普通红点 / 精英橙金点 / Boss 脉冲紫红点 / 盗宝骷髅闪金菱形）
     for (let i = 0; i < snapshot.minimapEnemies.length; i++) {
       const m = snapshot.minimapEnemies[i];
       const [ex, ey] = toMap(m.x, m.z);
-      if (m.isBoss) {
+      if (m.isTreasure) {
+        ctx.save();
+        ctx.translate(ex, ey);
+        ctx.rotate(Math.PI * 0.25);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(-3.6, -3.6, 7.2, 7.2);
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(-3.6, -3.6, 7.2, 7.2);
+        ctx.restore();
+      } else if (m.isBoss) {
         ctx.beginPath();
         ctx.arc(ex, ey, 5.2, 0, Math.PI * 2);
         ctx.fillStyle = '#e11d48';

@@ -162,6 +162,10 @@ export class CombatSystem {
       critChance: 0.05 + (ninjaId === 'kai' ? 0.08 : 0),
       magnetRadius: 3.6 + metaMagnetBonus,
       rerollsLeft: 1,
+      frenzyTimer: 0,
+      frenzyMaxTimer: 8.0,
+      secondWindCount: 0,
+      secondWindCooldown: 0,
       mods,
     };
   }
@@ -293,6 +297,12 @@ export class CombatSystem {
     if (player.invulnTimer > 0) {
       player.invulnTimer = Math.max(0, player.invulnTimer - dt);
     }
+    if (player.frenzyTimer > 0) {
+      player.frenzyTimer = Math.max(0, player.frenzyTimer - dt);
+    }
+    if (player.secondWindCooldown > 0) {
+      player.secondWindCooldown = Math.max(0, player.secondWindCooldown - dt);
+    }
     if (player.dashCooldown > 0) {
       player.dashCooldown = Math.max(0, player.dashCooldown - dt);
     }
@@ -357,8 +367,10 @@ export class CombatSystem {
       }
     }
 
-    // 武器冷却速率：旋风术激活时 x2，受双生回响秘卷缩减
+    // 武器冷却速率：旋风术激活时 x2，黄金狂热时 x2（可叠加），受双生回响秘卷缩减
     const spinCdBoost = player.spinjitzuActiveTimer > 0 ? 2.0 : 1.0;
+    const frenzyBoost = player.frenzyTimer > 0 ? 2.0 : 1.0;
+    const totalCdBoost = spinCdBoost * frenzyBoost;
     const echoStacks = player.mods.twin_echo ?? 0;
     const cdrScale = Math.max(0.45, 1 - 0.12 * echoStacks);
 
@@ -366,7 +378,7 @@ export class CombatSystem {
       const cfg = SKILLS[slot.id];
       const levelCdr = 1 - (slot.level - 1) * 0.05;
       slot.maxCooldown = Math.max(0.28, cfg.baseCooldown * levelCdr * cdrScale);
-      slot.cooldownTimer -= dt * spinCdBoost;
+      slot.cooldownTimer -= dt * totalCdBoost;
 
       if (slot.cooldownTimer <= 0) {
         slot.cooldownTimer = slot.maxCooldown;

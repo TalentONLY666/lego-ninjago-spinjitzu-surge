@@ -10,18 +10,56 @@ import type {
   DifficultyId,
   EnemyKind,
   GameMode,
+  WavePacingHudState,
   WorldQuery,
 } from '../types';
 import type { EnemyManager } from './enemyManager';
+import type { FlowDirectorOutput } from './flowDirector';
 
 const ENDLESS_BOSS_ORDER: Array<
   'boss_samukai' | 'boss_pythor' | 'boss_garmadon'
 > = ['boss_samukai', 'boss_pythor', 'boss_garmadon'];
 
+type TideTheme = 'skeleton_ring' | 'serpentine_rush' | 'stone_phalanx';
+
+const TIDE_THEMES: ReadonlyArray<{
+  id: TideTheme;
+  label: string;
+  color: string;
+  banner: string;
+}> = [
+  {
+    id: 'skeleton_ring',
+    label: '骷髅围攻环',
+    color: '#ef4444',
+    banner: '💀 暗影潮汐 · 骷髅围攻环正在合围！',
+  },
+  {
+    id: 'serpentine_rush',
+    label: '蛇怪疾风潮',
+    color: '#84cc16',
+    banner: '🐍 暗影潮汐 · 蛇怪疾风潮突袭来袭！',
+  },
+  {
+    id: 'stone_phalanx',
+    label: '石甲冲锋阵',
+    color: '#f97316',
+    banner: '🛡 暗影潮汐 · 石甲冲锋阵集结推进！',
+  },
+];
+
+export interface SpawnerStepResult {
+  victoryTriggered: boolean;
+  spawnBreatherHeal: boolean;
+  pacing: WavePacingHudState | null;
+}
+
 /**
- * 双模式波次刷怪与 Boss 战调度器：
+ * 双模式波次刷怪与折线心流调度器：
  * - 模式一 boss_10m：0~10分钟逐步升级敌潮，180s 萨穆凯、360s 派梭、600s 暗影加满都；击败加满都触发胜利
- * - 模式二 endless：每30秒强化刷怪速率/上限(最高140)/血量/移速，每120秒轮番空降递增强化 Boss
+ * - 模式二 endless：每30秒强化刷怪速率/上限/血量/移速，每120秒轮番空降递增强化 Boss
+ * - 折线波浪节奏：3s 预警 -> 18s 主题怪潮 -> 10s 旋风喘息期（降刷怪+掉茶碗）
+ * - 限时黄金盗宝骷髅：每 75~95s 随机刷出，逃跑 22s，击杀大爆宝箱奖励
  */
 export class WaveSpawner {
   private mode: GameMode = 'boss_10m';
@@ -38,6 +76,16 @@ export class WaveSpawner {
   private nextEndlessBossAtSec = 120;
   private endlessBossCount = 0;
   private lastEndlessTier = 0;
+
+  // 折线波浪节奏状态
+  private pacingPhase: 'normal' | 'tide_warning' | 'tide_active' | 'breather' = 'normal';
+  private pacingTimer = 42;
+  private tideThemeIndex = 0;
+  private activeTideTheme: TideTheme = 'skeleton_ring';
+  private tideBurstDone = false;
+
+  // 黄金盗宝骷髅计时
+  private nextGoblinAtSec = 58;
 
   reset(
     mode: GameMode,
@@ -60,6 +108,14 @@ export class WaveSpawner {
     this.nextEndlessBossAtSec = 120;
     this.endlessBossCount = 0;
     this.lastEndlessTier = 0;
+
+    this.pacingPhase = 'normal';
+    this.pacingTimer = 42;
+    this.tideThemeIndex = 0;
+    this.activeTideTheme = 'skeleton_ring';
+    this.tideBurstDone = false;
+
+    this.nextGoblinAtSec = 55 + Math.random() * 14;
   }
 
   private getDifficultyMods(): ResolvedDifficultyModifiers {
@@ -74,8 +130,45 @@ export class WaveSpawner {
     world: WorldQuery,
     enemyManager: EnemyManager,
     callbacks: CombatCallbacks,
-  ): { victoryTriggered: boolean } {
+    flow?: FlowDirectorOutput,
+  ): SpawnerStepResult {
     const diff = this.getDifficultyMods();
+    const flowSpawn = flow?.spawnRateFactor ?? 1.0;
+    const flowSpeed = flow?.enemySpeedFactor ?? 1.0;
+
+    // 1. 推进折线波浪节奏状态机
+    const pacingStep = this.advancePacing(
+      dt,
+      elapsedSec,
+      playerX,
+      playerZ,
+      world,
+      enemyManager,
+      callbacks,
+      diff,
+      flowSpeed,
+    );
+
+    // 2. 限时黄金盗宝骷髅刷出
+    if (elapsedSec >= this.nextGoblinAtSec) {
+      this.nextGoblinAtSec = elapsedSec + 75 + Math.random() * 20;
+      const goblinPos = this.pickSpawnPoint(playerX, playerZ, world, 14, 19);
+      const hpMult = diff.enemyHpMult * (1 + Math.min(2.2, elapsedSec / 300));
+      const g = enemyManager.spawnEnemy(
+        'treasure_goblin',
+        goblinPos.x,
+        goblinPos.z,
+        hpMult,
+        1.0,
+        false,
+      );
+      g.speed *= Math.min(1.18, diff.enemySpeedMult);
+      callbacks.onPlaySfx('goblin_spawn');
+      callbacks.onBanner(
+        '💰 黄金盗宝骷髅现身！快追击抢夺宝箱与免费升级（留意小地图金标）！',
+        '#fde047',
+      );
+    }
 
     if (this.mode === 'boss_10m') {
       // 检查终极 Boss 加满都是否已被击败
@@ -88,11 +181,15 @@ export class WaveSpawner {
         );
         if (!garmadonAlive) {
           this.victoryEmitted = true;
-          return { victoryTriggered: true };
+          return {
+            victoryTriggered: true,
+            spawnBreatherHeal: pacingStep.spawnBreatherHeal,
+            pacing: pacingStep.hud,
+          };
         }
       }
 
-      // 阶段 Boss 节点刷出（适度提高基础强度并应用难度系数）
+      // 阶段 Boss 节点刷出
       if (!this.samukaiSpawned && elapsedSec >= BOSSES.boss_samukai.spawnTimeSec) {
         this.samukaiSpawned = true;
         const pos = this.pickSpawnPoint(playerX, playerZ, world, 17, 21);
@@ -143,8 +240,14 @@ export class WaveSpawner {
         playerZ,
         world,
         enemyManager,
+        flowSpawn,
+        flowSpeed,
       );
-      return { victoryTriggered: false };
+      return {
+        victoryTriggered: false,
+        spawnBreatherHeal: pacingStep.spawnBreatherHeal,
+        pacing: pacingStep.hud,
+      };
     }
 
     // ------------------------------------------------------------------
@@ -184,8 +287,183 @@ export class WaveSpawner {
       playerZ,
       world,
       enemyManager,
+      flowSpawn,
+      flowSpeed,
     );
-    return { victoryTriggered: false };
+    return {
+      victoryTriggered: false,
+      spawnBreatherHeal: pacingStep.spawnBreatherHeal,
+      pacing: pacingStep.hud,
+    };
+  }
+
+  private advancePacing(
+    dt: number,
+    elapsedSec: number,
+    playerX: number,
+    playerZ: number,
+    world: WorldQuery,
+    enemyManager: EnemyManager,
+    callbacks: CombatCallbacks,
+    diff: ResolvedDifficultyModifiers,
+    flowSpeed: number,
+  ): { spawnBreatherHeal: boolean; hud: WavePacingHudState | null } {
+    let spawnBreatherHeal = false;
+    this.pacingTimer -= dt;
+
+    if (this.pacingTimer <= 0) {
+      if (this.pacingPhase === 'normal') {
+        const themeCfg = TIDE_THEMES[this.tideThemeIndex % TIDE_THEMES.length];
+        this.tideThemeIndex += 1;
+        this.activeTideTheme = themeCfg.id;
+        this.pacingPhase = 'tide_warning';
+        this.pacingTimer = 3.0;
+        this.tideBurstDone = false;
+        callbacks.onPlaySfx('tide_warn');
+        callbacks.onBanner(`⚠ 3秒后触发【${themeCfg.label}】！准备迎战！`, themeCfg.color);
+      } else if (this.pacingPhase === 'tide_warning') {
+        const themeCfg =
+          TIDE_THEMES.find((t) => t.id === this.activeTideTheme) ?? TIDE_THEMES[0];
+        this.pacingPhase = 'tide_active';
+        this.pacingTimer = 18.0;
+        callbacks.onBanner(themeCfg.banner, themeCfg.color);
+        if (!this.tideBurstDone) {
+          this.tideBurstDone = true;
+          this.spawnTideFormation(
+            this.activeTideTheme,
+            elapsedSec,
+            playerX,
+            playerZ,
+            world,
+            enemyManager,
+            diff,
+            flowSpeed,
+          );
+        }
+      } else if (this.pacingPhase === 'tide_active') {
+        this.pacingPhase = 'breather';
+        this.pacingTimer = 10.0;
+        spawnBreatherHeal = true;
+        callbacks.onBanner('🍵 旋风喘息期！敌潮放缓，吴大师治愈茶碗已送达！', '#34d399');
+      } else {
+        this.pacingPhase = 'normal';
+        this.pacingTimer = 29.0;
+      }
+    }
+
+    let hud: WavePacingHudState | null = null;
+    if (this.pacingPhase === 'tide_warning') {
+      const cfg = TIDE_THEMES.find((t) => t.id === this.activeTideTheme) ?? TIDE_THEMES[0];
+      hud = {
+        kind: 'tide_warning',
+        label: `⚠ 潮汐预警 · ${cfg.label}`,
+        timeLeftSec: Math.max(0, this.pacingTimer),
+        color: cfg.color,
+      };
+    } else if (this.pacingPhase === 'tide_active') {
+      const cfg = TIDE_THEMES.find((t) => t.id === this.activeTideTheme) ?? TIDE_THEMES[0];
+      hud = {
+        kind: 'tide_active',
+        label: `🌊 暗影潮汐 · ${cfg.label}`,
+        timeLeftSec: Math.max(0, this.pacingTimer),
+        color: cfg.color,
+      };
+    } else if (this.pacingPhase === 'breather') {
+      hud = {
+        kind: 'breather',
+        label: '🍵 旋风喘息期 · 恢复整备',
+        timeLeftSec: Math.max(0, this.pacingTimer),
+        color: '#34d399',
+      };
+    }
+
+    return { spawnBreatherHeal, hud };
+  }
+
+  private spawnTideFormation(
+    theme: TideTheme,
+    elapsedSec: number,
+    playerX: number,
+    playerZ: number,
+    world: WorldQuery,
+    enemyManager: EnemyManager,
+    diff: ResolvedDifficultyModifiers,
+    flowSpeed: number,
+  ): void {
+    const progress = Math.min(1.5, elapsedSec / 600);
+    const hpMult = diff.enemyHpMult * (1 + progress * 1.9);
+    const dmgMult = diff.enemyDamageMult * (1 + progress * 0.75);
+    const spdMult = diff.enemySpeedMult * flowSpeed;
+
+    if (theme === 'skeleton_ring') {
+      const count = 12;
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2;
+        const rawX = playerX + Math.cos(a) * 15;
+        const rawZ = playerZ + Math.sin(a) * 15;
+        const c = world.clampToArena(rawX, rawZ, 1.5);
+        const r = world.resolveMovement(c.x, c.z, 0.8);
+        const e = enemyManager.spawnEnemy(
+          i % 4 === 0 ? 'bone_archer' : 'skeleton',
+          r.x,
+          r.z,
+          hpMult,
+          dmgMult,
+          i === 0,
+        );
+        e.speed *= spdMult;
+      }
+      return;
+    }
+
+    if (theme === 'serpentine_rush') {
+      const baseAngle = Math.random() * Math.PI * 2;
+      for (let i = 0; i < 12; i++) {
+        const a = baseAngle + (i - 5.5) * 0.14;
+        const dist = 15 + (i % 3) * 1.8;
+        const c = world.clampToArena(
+          playerX + Math.cos(a) * dist,
+          playerZ + Math.sin(a) * dist,
+          1.5,
+        );
+        const r = world.resolveMovement(c.x, c.z, 0.8);
+        const e = enemyManager.spawnEnemy('serpentine', r.x, r.z, hpMult, dmgMult, i === 6);
+        e.speed *= spdMult * 1.08;
+      }
+      return;
+    }
+
+    // stone_phalanx
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const c = world.clampToArena(
+        playerX + Math.cos(a) * 16.5,
+        playerZ + Math.sin(a) * 16.5,
+        1.5,
+      );
+      const r = world.resolveMovement(c.x, c.z, 0.9);
+      const kind: EnemyKind = i % 2 === 0 ? 'stone_charger' : 'bone_archer';
+      const e = enemyManager.spawnEnemy(kind, r.x, r.z, hpMult, dmgMult, i === 0);
+      e.speed *= spdMult;
+    }
+  }
+
+  private getPacingSpawnMult(): number {
+    if (this.pacingPhase === 'tide_active') return 1.68;
+    if (this.pacingPhase === 'breather') return 0.45;
+    return 1.0;
+  }
+
+  private pickEnemyByPacingOrDefault(fallback: EnemyKind): EnemyKind {
+    if (this.pacingPhase !== 'tide_active') return fallback;
+    const r = Math.random();
+    if (this.activeTideTheme === 'skeleton_ring') {
+      return r < 0.72 ? 'skeleton' : 'bone_archer';
+    }
+    if (this.activeTideTheme === 'serpentine_rush') {
+      return r < 0.82 ? 'serpentine' : 'shadow_elite';
+    }
+    return r < 0.55 ? 'stone_charger' : r < 0.85 ? 'bone_archer' : 'skeleton';
   }
 
   private updateBossModeWaves(
@@ -195,16 +473,23 @@ export class WaveSpawner {
     playerZ: number,
     world: WorldQuery,
     enemyManager: EnemyManager,
+    flowSpawn: number,
+    flowSpeed: number,
   ): void {
     const diff = this.getDifficultyMods();
+    const pacingMult = this.getPacingSpawnMult();
     const progress = Math.min(1.0, elapsedSec / 600);
-    const maxOnScreen = Math.round((30 + progress * 88) * Math.min(1.4, Math.max(0.7, diff.spawnRateMult)));
+    const maxOnScreen = Math.round(
+      (30 + progress * 88) *
+        Math.min(1.4, Math.max(0.7, diff.spawnRateMult)) *
+        (this.pacingPhase === 'tide_active' ? 1.15 : 1.0),
+    );
 
     this.spawnTimer -= dt;
     if (this.spawnTimer > 0) return;
 
     const baseInterval = Math.max(0.3, 1.08 - progress * 0.75);
-    this.spawnTimer = baseInterval / diff.spawnRateMult;
+    this.spawnTimer = baseInterval / Math.max(0.35, diff.spawnRateMult * pacingMult * flowSpawn);
 
     if (enemyManager.enemies.length >= maxOnScreen) return;
 
@@ -215,14 +500,14 @@ export class WaveSpawner {
 
     for (let i = 0; i < batchSize; i++) {
       if (enemyManager.enemies.length >= maxOnScreen) break;
-      const kind = this.pickBossModeEnemyKind(elapsedSec);
+      const kind = this.pickEnemyByPacingOrDefault(this.pickBossModeEnemyKind(elapsedSec));
       const isElite =
         kind !== 'shadow_elite' &&
         elapsedSec > 90 &&
         Math.random() < 0.05 + progress * 0.07;
       const pos = this.pickSpawnPoint(playerX, playerZ, world, 17, 23);
       const spawned = enemyManager.spawnEnemy(kind, pos.x, pos.z, hpMult, dmgMult, isElite);
-      spawned.speed *= diff.enemySpeedMult;
+      spawned.speed *= diff.enemySpeedMult * flowSpeed;
     }
   }
 
@@ -233,16 +518,25 @@ export class WaveSpawner {
     playerZ: number,
     world: WorldQuery,
     enemyManager: EnemyManager,
+    flowSpawn: number,
+    flowSpeed: number,
   ): void {
     const diff = this.getDifficultyMods();
-    // 每 30 秒上限逐步递增，最高约 150
-    const maxOnScreen = Math.min(150, Math.round((34 + tier * 6) * Math.min(1.35, Math.max(0.75, diff.spawnRateMult))));
+    const pacingMult = this.getPacingSpawnMult();
+    const maxOnScreen = Math.min(
+      155,
+      Math.round(
+        (34 + tier * 6) *
+          Math.min(1.35, Math.max(0.75, diff.spawnRateMult)) *
+          (this.pacingPhase === 'tide_active' ? 1.12 : 1.0),
+      ),
+    );
 
     this.spawnTimer -= dt;
     if (this.spawnTimer > 0) return;
 
     const baseInterval = Math.max(0.22, 1.0 * Math.pow(0.92, tier));
-    this.spawnTimer = baseInterval / diff.spawnRateMult;
+    this.spawnTimer = baseInterval / Math.max(0.35, diff.spawnRateMult * pacingMult * flowSpawn);
 
     if (enemyManager.enemies.length >= maxOnScreen) return;
 
@@ -250,11 +544,11 @@ export class WaveSpawner {
     const hpMult =
       diff.enemyHpMult * (1 + tier * 0.25 + Math.pow(tier, 1.32) * 0.038);
     const dmgMult = diff.enemyDamageMult * (1 + tier * 0.1);
-    const speedBoost = Math.min(1.55, 1 + tier * 0.025) * diff.enemySpeedMult;
+    const speedBoost = Math.min(1.55, 1 + tier * 0.025) * diff.enemySpeedMult * flowSpeed;
 
     for (let i = 0; i < batchSize; i++) {
       if (enemyManager.enemies.length >= maxOnScreen) break;
-      const kind = this.pickEndlessEnemyKind(tier);
+      const kind = this.pickEnemyByPacingOrDefault(this.pickEndlessEnemyKind(tier));
       const isElite =
         kind !== 'shadow_elite' &&
         tier >= 2 &&

@@ -2,6 +2,7 @@ import type {
   BossConfig,
   CustomDifficultyConfig,
   DifficultyId,
+  EnemyKind,
   FacilityConfig,
   GameSettings,
   MetaSaveData,
@@ -818,6 +819,18 @@ export const META_TALENT_LIST: MetaTalentConfig[] = Object.values(META_TALENTS);
 // 默认设置与初始存档
 // ============================================================
 
+export const ENEMY_DISPLAY_NAMES: Record<EnemyKind, string> = {
+  skeleton: '骷髅战士',
+  serpentine: '蛇怪游击兵',
+  stone_charger: '石甲冲锋怪',
+  bone_archer: '白骨弓箭手',
+  shadow_elite: '暗影精英',
+  treasure_goblin: '黄金盗宝骷髅',
+  boss_samukai: '萨穆凯 (Samukai)',
+  boss_pythor: '派梭 (Pythor)',
+  boss_garmadon: '加满都魔王 (Lord Garmadon)',
+};
+
 export const DEFAULT_SETTINGS: GameSettings = {
   sfxVolume: 0.7,
   bgmVolume: 0.45,
@@ -826,6 +839,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   cameraDistance: 1.0,
   quality: 'high',
   showTouchControls: 'auto',
+  flowDirectorEnabled: true,
 };
 
 export const DEFAULT_SAVE_DATA: MetaSaveData = {

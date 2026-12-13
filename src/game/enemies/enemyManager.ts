@@ -1,4 +1,4 @@
-import { BOSSES } from '../config';
+import { BOSSES, ENEMY_DISPLAY_NAMES } from '../config';
 import type {
   BossHudState,
   CombatCallbacks,
@@ -27,6 +27,7 @@ const ENEMY_SPECS: Record<
   stone_charger: { hp: 110, speed: 3.1, damage: 23, radius: 0.72 },
   bone_archer: { hp: 43, speed: 3.4, damage: 16, radius: 0.54 },
   shadow_elite: { hp: 245, speed: 4.3, damage: 29, radius: 0.85 },
+  treasure_goblin: { hp: 155, speed: 5.5, damage: 0, radius: 0.62 },
 };
 
 const ELEMENT_COLORS: Record<ElementType, string> = {
@@ -49,6 +50,7 @@ interface EnemyProjectile {
   damage: number;
   life: number;
   color: string;
+  sourceName?: string;
 }
 
 interface BossRuntimeState {
@@ -82,6 +84,7 @@ export class EnemyManager {
   private nextEnemyId = 1;
   private elapsedSec = 0;
   private ninjaId: NinjaId = 'kai';
+  private lastDamageSourceName = '暗影敌潮';
 
   reset(ninjaId: NinjaId = 'kai'): void {
     this.enemies = [];
@@ -93,6 +96,11 @@ export class EnemyManager {
     this.nextEnemyId = 1;
     this.elapsedSec = 0;
     this.ninjaId = ninjaId;
+    this.lastDamageSourceName = '暗影敌潮';
+  }
+
+  getLastDamageSource(): string {
+    return this.lastDamageSourceName;
   }
 
   setNinjaId(ninjaId: NinjaId): void {
@@ -180,7 +188,7 @@ export class EnemyManager {
       burnDps: 0,
       shockTimer: 0,
       chillTimer: 0,
-      stateTimer: 0,
+      stateTimer: kind === 'treasure_goblin' ? 22.0 : 0,
       chargePhase: kind === 'stone_charger' ? 'idle' : undefined,
       attackCooldown:
         kind === 'stone_charger'
@@ -434,8 +442,13 @@ export class EnemyManager {
       e.x = clamped.x;
       e.z = clamped.z;
 
-      // 与玩家身体接触扣血判定
-      if (!playerTookDamageThisFrame && player.invulnTimer <= 0 && player.hp > 0) {
+      // 与玩家身体接触扣血判定（盗宝骷髅不造成碰撞伤害）
+      if (
+        e.kind !== 'treasure_goblin' &&
+        !playerTookDamageThisFrame &&
+        player.invulnTimer <= 0 &&
+        player.hp > 0
+      ) {
         const dx = player.x - e.x;
         const dz = player.z - e.z;
         const hitDist = e.radius + 0.52;
@@ -447,6 +460,7 @@ export class EnemyManager {
             callbacks,
             onPlayerDamaged,
             onPlayerRevived,
+            ENEMY_DISPLAY_NAMES[e.kind],
           );
         }
       }
@@ -474,8 +488,8 @@ export class EnemyManager {
     player: PlayerState,
     callbacks: CombatCallbacks,
   ): void {
-    // 通用短暂受击硬直（例如黄金大地重锤二段震晕）
-    if (e.kind !== 'stone_charger' && e.stateTimer > 0) {
+    // 通用短暂受击硬直（盗宝骷髅单独走逃跑计时）
+    if (e.kind !== 'stone_charger' && e.kind !== 'treasure_goblin' && e.stateTimer > 0) {
       e.stateTimer = Math.max(0, e.stateTimer - dt);
       e.vx = 0;
       e.vz = 0;
@@ -489,6 +503,35 @@ export class EnemyManager {
     const dirZ = dz / dist;
 
     switch (e.kind) {
+      case 'treasure_goblin': {
+        e.stateTimer -= dt;
+        if (e.stateTimer <= 0) {
+          e.hp = 0;
+          callbacks.onBanner('💨 黄金盗宝骷髅带着宝箱逃走了…', '#94a3b8');
+          return;
+        }
+        // 朝远离玩家方向高速逃窜；若靠近边缘则加上切线绕行
+        const spd = e.speed * chillFactor;
+        const awayX = -dirX;
+        const awayZ = -dirZ;
+        const edgeDist = Math.max(Math.abs(e.x), Math.abs(e.z));
+        let moveX = awayX;
+        let moveZ = awayZ;
+        if (edgeDist > 64) {
+          const sign = e.id % 2 === 0 ? 1 : -1;
+          moveX = awayX * 0.35 - awayZ * 0.9 * sign;
+          moveZ = awayZ * 0.35 + awayX * 0.9 * sign;
+          const mLen = Math.hypot(moveX, moveZ) || 1;
+          moveX /= mLen;
+          moveZ /= mLen;
+        }
+        e.vx = moveX * spd;
+        e.vz = moveZ * spd;
+        e.x += e.vx * dt;
+        e.z += e.vz * dt;
+        break;
+      }
+
       case 'skeleton':
       case 'shadow_elite': {
         const spd = e.speed * chillFactor;
@@ -593,6 +636,7 @@ export class EnemyManager {
             damage: e.damage,
             life: 1.75,
             color: '#e2e8f0',
+            sourceName: ENEMY_DISPLAY_NAMES.bone_archer,
           });
           callbacks.onSpawnFx('enemy_projectile', {
             x: e.x,
@@ -648,6 +692,7 @@ export class EnemyManager {
             callbacks,
             onPlayerDamaged,
             onPlayerRevived,
+            ENEMY_DISPLAY_NAMES[boss.kind],
           );
         }
         callbacks.onScreenShake(0.3);
@@ -730,6 +775,7 @@ export class EnemyManager {
             callbacks,
             onPlayerDamaged,
             onPlayerRevived,
+            ENEMY_DISPLAY_NAMES[boss.kind],
           );
         }
       }
@@ -812,6 +858,7 @@ export class EnemyManager {
             damage: Math.round(boss.damage * 0.85),
             life: 2.0,
             color: '#a3e635',
+            sourceName: ENEMY_DISPLAY_NAMES.boss_pythor,
           });
           callbacks.onSpawnFx('enemy_projectile', {
             x: boss.x,
@@ -919,6 +966,7 @@ export class EnemyManager {
         damage,
         life: 2.2,
         color,
+        sourceName: ENEMY_DISPLAY_NAMES.boss_garmadon,
       });
     }
   }
@@ -961,6 +1009,7 @@ export class EnemyManager {
             callbacks,
             onPlayerDamaged,
             onPlayerRevived,
+            p.sourceName ?? '敌方弹幕',
           );
         }
       }
@@ -973,9 +1022,11 @@ export class EnemyManager {
     callbacks: CombatCallbacks,
     onPlayerDamaged: (info: PlayerDamageInfo) => void,
     onPlayerRevived: () => void,
+    sourceName = '暗影敌潮',
   ): void {
     if (player.invulnTimer > 0 || player.hp <= 0) return;
 
+    this.lastDamageSourceName = sourceName;
     const totalDamage = Math.max(1, Math.round(amount));
     let remaining = totalDamage;
     let shieldLost = 0;
@@ -992,13 +1043,71 @@ export class EnemyManager {
       hpLost = Math.max(0, Math.round(prevHp - player.hp));
     }
 
-    player.invulnTimer = 0.42;
-    callbacks.onPlaySfx(hpLost > 0 ? 'hurt' : 'shield_hit');
-    callbacks.onScreenShake(hpLost > 0 ? 0.34 : 0.16);
+    // 绝境逢生递减概率翻盘判定：首次 100% -> 第2次 30% -> 第3次起 3%（45s 冷却）
+    let secondWindTriggered = false;
+    const hpRatioAfter = player.hp / Math.max(1, player.maxHp);
+    if (
+      hpLost > 0 &&
+      player.secondWindCooldown <= 0 &&
+      (player.hp <= 0 || hpRatioAfter <= 0.15)
+    ) {
+      const prob =
+        player.secondWindCount === 0
+          ? 1.0
+          : player.secondWindCount === 1
+            ? 0.3
+            : 0.03;
+      if (Math.random() < prob) {
+        secondWindTriggered = true;
+        player.secondWindCount += 1;
+        player.secondWindCooldown = 45;
+        if (player.hp <= 0) {
+          player.hp = Math.max(1, Math.round(player.maxHp * 0.12));
+        }
+        player.invulnTimer = 1.8;
+
+        // 震飞并眩晕 9m 内非 Boss 敌群
+        const swR2 = 81;
+        for (const e of this.enemies) {
+          if (e.hp <= 0 || e.isBoss) continue;
+          const dx = e.x - player.x;
+          const dz = e.z - player.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 <= swR2 && d2 > 0.001) {
+            const dist = Math.sqrt(d2);
+            e.x += (dx / dist) * 5.5;
+            e.z += (dz / dist) * 5.5;
+            this.stunTimers.set(e.id, 1.2);
+          }
+        }
+
+        callbacks.onPlaySfx('second_wind');
+        callbacks.onScreenShake(0.5);
+        callbacks.onBanner(
+          `⚡ 绝境逢生（第${player.secondWindCount}次）！黄金锁血 · 治愈茶碗已爆出！`,
+          '#facc15',
+        );
+        callbacks.onSpawnFx('revive_wave', {
+          x: player.x,
+          z: player.z,
+          radius: 9,
+          color: '#facc15',
+        });
+      }
+    }
+
+    if (!secondWindTriggered) {
+      player.invulnTimer = 0.42;
+      callbacks.onPlaySfx(hpLost > 0 ? 'hurt' : 'shield_hit');
+      callbacks.onScreenShake(hpLost > 0 ? 0.34 : 0.16);
+    }
+
     onPlayerDamaged({
       totalDamage,
       hpLost,
       shieldLost: Math.round(shieldLost),
+      sourceName,
+      secondWindTriggered,
     });
 
     if (player.hp <= 0 && player.revivesLeft > 0) {

@@ -201,6 +201,8 @@ export class StorageManager {
         MIN_CAMERA_ZOOM,
         MAX_CAMERA_ZOOM,
       ),
+      flowDirectorEnabled:
+        partial.flowDirectorEnabled ?? data.settings.flowDirectorEnabled ?? true,
     };
     const next: MetaSaveData = {
       ...data,
@@ -275,6 +277,10 @@ export class StorageManager {
         raw.showTouchControls === 'off'
           ? raw.showTouchControls
           : def.showTouchControls,
+      flowDirectorEnabled:
+        typeof raw.flowDirectorEnabled === 'boolean'
+          ? raw.flowDirectorEnabled
+          : def.flowDirectorEnabled,
     };
   }
 

@@ -250,6 +250,24 @@ export class SoundEngine {
       case 'revive':
         this.playRevive(ctx, t);
         break;
+      case 'second_wind':
+        this.playSecondWind(ctx, t);
+        break;
+      case 'magnet_pickup':
+        this.playMagnetPickup(ctx, t);
+        break;
+      case 'heal_pickup':
+        this.playHealPickup(ctx, t);
+        break;
+      case 'frenzy_pickup':
+        this.playFrenzyPickup(ctx, t);
+        break;
+      case 'tide_warn':
+        this.playTideWarn(ctx, t);
+        break;
+      case 'goblin_spawn':
+        this.playGoblinSpawn(ctx, t);
+        break;
       case 'victory':
         this.playVictory(ctx, t);
         break;
@@ -684,6 +702,52 @@ export class SoundEngine {
     notes.forEach((f, i) => {
       if (!this.sfxGain) return;
       this.playTone(ctx, this.sfxGain, 'sine', f, f * 1.02, t + i * 0.07, 0.4, 0.16);
+    });
+  }
+
+  private playSecondWind(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    this.playTaikoHit(ctx, this.sfxGain, t, 0.5, 110, 34);
+    const notes = [PENTATONIC_SCALE.C4, PENTATONIC_SCALE.E4, PENTATONIC_SCALE.G4, PENTATONIC_SCALE.C5, PENTATONIC_SCALE.G5];
+    notes.forEach((f, i) => {
+      if (!this.sfxGain) return;
+      this.playTone(ctx, this.sfxGain, 'triangle', f, f * 1.03, t + i * 0.05, 0.45, 0.18);
+    });
+  }
+
+  private playMagnetPickup(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    this.playTone(ctx, this.sfxGain, 'sine', 280, 1120, t, 0.28, 0.2);
+    this.playTone(ctx, this.sfxGain, 'triangle', 420, 1480, t + 0.05, 0.25, 0.16);
+  }
+
+  private playHealPickup(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    this.playTone(ctx, this.sfxGain, 'sine', PENTATONIC_SCALE.G4, PENTATONIC_SCALE.C5, t, 0.2, 0.18);
+    this.playTone(ctx, this.sfxGain, 'sine', PENTATONIC_SCALE.E5, PENTATONIC_SCALE.G5, t + 0.08, 0.28, 0.16);
+  }
+
+  private playFrenzyPickup(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    const notes = [PENTATONIC_SCALE.E5, PENTATONIC_SCALE.G5, PENTATONIC_SCALE.A5, PENTATONIC_SCALE.C6];
+    notes.forEach((f, i) => {
+      if (!this.sfxGain) return;
+      this.playTone(ctx, this.sfxGain, 'sawtooth', f, f * 1.05, t + i * 0.045, 0.14, 0.12);
+    });
+  }
+
+  private playTideWarn(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    this.playTaikoHit(ctx, this.sfxGain, t, 0.42, 105, 36);
+    this.playTaikoHit(ctx, this.sfxGain, t + 0.24, 0.44, 98, 34);
+  }
+
+  private playGoblinSpawn(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    const freqs = [1180, 1480, 1760];
+    freqs.forEach((f, i) => {
+      if (!this.sfxGain) return;
+      this.playTone(ctx, this.sfxGain, 'sine', f, f * 1.08, t + i * 0.065, 0.11, 0.15);
     });
   }
 

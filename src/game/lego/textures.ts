@@ -234,8 +234,9 @@ export function getEnemyFaceTexture(kind: EnemyKind): THREE.CanvasTexture {
     const cx = w / 2;
     const cy = h / 2;
 
-    if (kind === 'skeleton' || kind === 'bone_archer') {
-      ctx.fillStyle = kind === 'bone_archer' ? '#cbd5e1' : '#f1f5f9';
+    if (kind === 'skeleton' || kind === 'bone_archer' || kind === 'treasure_goblin') {
+      const isGoblin = kind === 'treasure_goblin';
+      ctx.fillStyle = isGoblin ? '#fef08a' : kind === 'bone_archer' ? '#cbd5e1' : '#f1f5f9';
       ctx.fillRect(0, 0, w, h);
       // 眼眶
       ctx.fillStyle = '#0f172a';
@@ -243,11 +244,11 @@ export function getEnemyFaceTexture(kind: EnemyKind): THREE.CanvasTexture {
       ctx.arc(cx - 24, cy - 8, 13, 0, Math.PI * 2);
       ctx.arc(cx + 24, cy - 8, 13, 0, Math.PI * 2);
       ctx.fill();
-      // 红光瞳孔
-      ctx.fillStyle = kind === 'bone_archer' ? '#38bdf8' : '#ef4444';
+      // 瞳孔（盗宝骷髅闪烁亮金瞳）
+      ctx.fillStyle = isGoblin ? '#f59e0b' : kind === 'bone_archer' ? '#38bdf8' : '#ef4444';
       ctx.beginPath();
-      ctx.arc(cx - 24, cy - 8, 4.5, 0, Math.PI * 2);
-      ctx.arc(cx + 24, cy - 8, 4.5, 0, Math.PI * 2);
+      ctx.arc(cx - 24, cy - 8, isGoblin ? 6 : 4.5, 0, Math.PI * 2);
+      ctx.arc(cx + 24, cy - 8, isGoblin ? 6 : 4.5, 0, Math.PI * 2);
       ctx.fill();
       // 鼻孔与骷髅牙齿
       ctx.fillStyle = '#0f172a';

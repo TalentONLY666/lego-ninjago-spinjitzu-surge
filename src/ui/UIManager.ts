@@ -34,6 +34,7 @@ export interface UICallbacks {
   onToggleMap(): void;
   onTogglePause(): void;
   onUpdateSettings(settings: GameSettings): void;
+  onToggleFlowDirector(enabled: boolean): void;
   onUpdateCustomDifficulty(partial: Partial<CustomDifficultyConfig>): void;
   onResetCustomDifficulty(): void;
   onZoomStep(delta: number): void;
@@ -69,6 +70,7 @@ export class UIManager {
 
     this.mainMenu = new MainMenuView(this.root, initialSave, {
       onStartRun: (mode, diff, ninja) => this.callbacks.onStartRun(mode, diff, ninja),
+      onToggleFlowDirector: (enabled) => this.callbacks.onToggleFlowDirector(enabled),
       onUpdateCustomDifficulty: (partial) => this.callbacks.onUpdateCustomDifficulty(partial),
       onResetCustomDifficulty: () => this.callbacks.onResetCustomDifficulty(),
       onUpgradeTalent: (id) => this.callbacks.onUpgradeTalent(id),

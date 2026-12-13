@@ -14,6 +14,7 @@ import { SoundEngine } from './audio/soundEngine';
 import { CombatSystem } from './combat/skills';
 import { SupportSystem } from './combat/supports';
 import { EnemyManager } from './enemies/enemyManager';
+import { FlowDirector } from './enemies/flowDirector';
 import { WaveSpawner } from './enemies/spawner';
 import { InputManager } from './input/inputManager';
 import {
@@ -52,6 +53,7 @@ import type {
   SynergyId,
   UpgradeCard,
   UpgradeTalentId,
+  WavePacingHudState,
 } from './types';
 import { FacilityManager } from './world/facilities';
 import { LegoWorld } from './world/mapBuilder';
@@ -66,6 +68,7 @@ const ENEMY_BRICK_COLORS: Record<EnemyKind, string> = {
   stone_charger: '#dc2626',
   bone_archer: '#cbd5e1',
   shadow_elite: '#7c3aed',
+  treasure_goblin: '#facc15',
   boss_samukai: '#f87171',
   boss_pythor: '#a855f7',
   boss_garmadon: '#3f3f46',
@@ -87,6 +90,7 @@ export class GameEngine {
   private readonly combatSystem = new CombatSystem();
   private readonly supportSystem = new SupportSystem();
   private readonly enemyManager = new EnemyManager();
+  private readonly flowDirector = new FlowDirector();
   private readonly waveSpawner = new WaveSpawner();
   private readonly soundEngine = new SoundEngine();
   private readonly inputManager: InputManager;
@@ -125,6 +129,8 @@ export class GameEngine {
   private studsThisRun = 0;
   private recentKillsInZone = 0;
   private recentKillsDecayTimer = 0;
+  private goblinsKilled = 0;
+  private currentPacing: WavePacingHudState | null = null;
   private readonly forgeGuardIds = new Set<number>();
 
   // 横幅与弹窗数据
@@ -209,6 +215,12 @@ export class GameEngine {
       onToggleMap: () => this.toggleMap(),
       onTogglePause: () => this.togglePause(),
       onUpdateSettings: (settings) => this.updateAndSaveSettings(settings),
+      onToggleFlowDirector: (enabled) => {
+        this.updateAndSaveSettings({
+          ...this.saveData.settings,
+          flowDirectorEnabled: enabled,
+        });
+      },
       onUpdateCustomDifficulty: (partial) => this.handleUpdateCustomDifficulty(partial),
       onResetCustomDifficulty: () => this.handleResetCustomDifficulty(),
       onZoomStep: (delta) => this.adjustCameraZoom(delta),
@@ -270,6 +282,7 @@ export class GameEngine {
     );
     this.supportSystem.reset();
     this.enemyManager.reset(ninjaId);
+    this.flowDirector.reset(this.saveData.settings.flowDirectorEnabled);
     this.waveSpawner.reset(mode, difficulty, this.saveData.customDifficulty);
     this.facilityManager.reset();
 
@@ -289,6 +302,8 @@ export class GameEngine {
     this.studsThisRun = 0;
     this.recentKillsInZone = 0;
     this.recentKillsDecayTimer = 0;
+    this.goblinsKilled = 0;
+    this.currentPacing = null;
     this.pendingLevelUps = 0;
     this.currentUpgradeCards = [];
     this.currentSupportCards = [];
@@ -384,6 +399,11 @@ export class GameEngine {
       kills: this.kills,
       maxCombo: this.maxCombo,
       studsEarned: totalStuds,
+      peakDps: this.flowDirector.getPeakDps(),
+      secondWindCount: this.player.secondWindCount,
+      goblinsKilled: this.goblinsKilled,
+      defeatedBy: victory ? undefined : this.enemyManager.getLastDamageSource(),
+      flowDirectorEnabled: this.saveData.settings.flowDirectorEnabled,
       skills: this.combatSystem.getSkills(),
       synergies: this.combatSystem.getSynergies(),
       support: this.supportSystem.getState()?.id ?? null,
@@ -425,6 +445,7 @@ export class GameEngine {
       card,
       this.combatCallbacks,
     );
+    this.flowDirector.notifyPowerSpike(12);
     this.soundEngine.playSfx('upgrade_pick');
     this.currentUpgradeCards = [];
 
@@ -466,6 +487,7 @@ export class GameEngine {
       this.player,
       this.combatCallbacks,
     );
+    this.flowDirector.notifyPowerSpike(12);
     this.currentSupportCards = [];
     this.phase = 'playing';
     this.inputManager.setInGame(true);
@@ -481,6 +503,7 @@ export class GameEngine {
     this.soundEngine.applySettings(settings);
     this.world.setQuality(settings.quality);
     this.inputManager.setTouchMode(settings.showTouchControls);
+    this.flowDirector.setEnabled(settings.flowDirectorEnabled);
   }
 
   private updateAndSaveSettings(settings: GameSettings): void {
@@ -653,7 +676,7 @@ export class GameEngine {
       isCrit?: boolean,
       isSynergy?: boolean,
     ): void => {
-      this.enemyManager.damageEnemy(
+      const res = this.enemyManager.damageEnemy(
         enemy,
         dmg,
         elem,
@@ -662,6 +685,9 @@ export class GameEngine {
         isCrit,
         isSynergy,
       );
+      if (res.finalDamage > 0) {
+        this.flowDirector.recordDamage(res.finalDamage);
+      }
     };
 
     this.combatSystem.update(
@@ -680,7 +706,11 @@ export class GameEngine {
       (enemy, dmg, elem) => dmgAdapter(enemy, dmg, elem, false, false),
     );
 
-    // 4. 波次刷怪与敌人/Boss AI 更新
+    // 4. 温和心流导演、波次折线节奏与敌人/Boss AI 更新
+    const flowOut = this.flowDirector.update(
+      dt,
+      this.player.hp / Math.max(1, this.player.maxHp),
+    );
     const waveResult = this.waveSpawner.update(
       dt,
       this.elapsedSec,
@@ -689,7 +719,18 @@ export class GameEngine {
       this.world,
       this.enemyManager,
       this.combatCallbacks,
+      flowOut,
     );
+    this.currentPacing = waveResult.pacing;
+    if (waveResult.spawnBreatherHeal) {
+      const a = Math.random() * Math.PI * 2;
+      const clamped = this.world.clampToArena(
+        this.player.x + Math.cos(a) * 4.5,
+        this.player.z + Math.sin(a) * 4.5,
+        2,
+      );
+      this.spawnPickup('heal', 18, clamped.x, clamped.z);
+    }
 
     this.enemyManager.update(
       dt,
@@ -785,7 +826,8 @@ export class GameEngine {
   private updatePlayerMovement(dt: number, moveX: number, moveZ: number): void {
     if (!this.player.isDashing) {
       const len = Math.hypot(moveX, moveZ);
-      const speed = NINJAS[this.ninjaId].baseSpeed * this.player.speedMultiplier;
+      const frenzySpeedBoost = this.player.frenzyTimer > 0 ? 1.25 : 1.0;
+      const speed = NINJAS[this.ninjaId].baseSpeed * this.player.speedMultiplier * frenzySpeedBoost;
       if (len > 0.01) {
         const nx = moveX / Math.max(1, len);
         const nz = moveZ / Math.max(1, len);
@@ -1017,7 +1059,25 @@ export class GameEngine {
   // ============================================================
 
   private handlePlayerDamaged(info: PlayerDamageInfo): void {
+    this.flowDirector.recordPlayerHit(
+      this.player.hp / Math.max(1, this.player.maxHp),
+    );
     this.uiManager.triggerHitFeedback(info);
+
+    if (info.secondWindTriggered) {
+      // 绝境逢生：爆出 3 碗治愈茶碗 + Q 旋风充能 +45%
+      this.combatSystem.addCharge(this.player, 45);
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2 + Math.random() * 0.4;
+        const pos = this.world.clampToArena(
+          this.player.x + Math.cos(a) * 2.5,
+          this.player.z + Math.sin(a) * 2.5,
+          1.5,
+        );
+        this.spawnPickup('heal', 18, pos.x, pos.z);
+      }
+    }
+
     if (info.hpLost > 0) {
       this.playerHitFlashTimer = 0.24;
       this.handleDamageNumber({
@@ -1056,7 +1116,9 @@ export class GameEngine {
 
   private handleKillEnemy(enemy: EnemyState): void {
     this.kills += 1;
-    this.combo += 1;
+    this.flowDirector.recordKill();
+    const comboStep = this.player.frenzyTimer > 0 ? 2 : 1;
+    this.combo += comboStep;
     this.comboTimer = COMBO_DECAY_SEC;
     if (this.combo > this.maxCombo) {
       this.maxCombo = this.combo;
@@ -1074,12 +1136,48 @@ export class GameEngine {
       enemy.x,
       enemy.z,
       ENEMY_BRICK_COLORS[enemy.kind] ?? '#e2e8f0',
-      enemy.isBoss ? 26 : enemy.isElite ? 15 : 8,
+      enemy.kind === 'treasure_goblin'
+        ? 22
+        : enemy.isBoss
+          ? 26
+          : enemy.isElite
+            ? 15
+            : 8,
     );
+
+    // 黄金盗宝骷髅专属大奖：8颗金币 + 秘宝 + 1次免费升级
+    if (enemy.kind === 'treasure_goblin') {
+      this.goblinsKilled += 1;
+      this.pendingLevelUps += 1;
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        this.spawnPickup(
+          'stud',
+          i % 2 === 0 ? 25 : 15,
+          enemy.x + Math.cos(a) * 1.6,
+          enemy.z + Math.sin(a) * 1.6,
+          i % 3 === 0 ? 'purple' : 'gold',
+        );
+      }
+      const relicKind: 'magnet' | 'frenzy' = Math.random() < 0.5 ? 'magnet' : 'frenzy';
+      this.spawnPickup(relicKind, 1, enemy.x, enemy.z);
+      this.showBanner(
+        '🎉 击破黄金盗宝骷髅！爆出宝箱金币雨与免费升级！',
+        '#fde047',
+      );
+    }
 
     // 掉落 XP 方块与 Studs 圆钉颗粒
     const xpVal = enemy.isBoss ? 75 : enemy.isElite ? 22 : 7;
     this.spawnPickup('xp', xpVal, enemy.x, enemy.z);
+
+    // 精英怪 28% 概率掉落随机战场秘宝（磁铁/治愈茶碗/黄金狂热）
+    if (enemy.isElite && !enemy.isBoss && Math.random() < 0.28) {
+      const r = Math.random();
+      const relic: 'heal' | 'magnet' | 'frenzy' =
+        r < 0.42 ? 'heal' : r < 0.72 ? 'magnet' : 'frenzy';
+      this.spawnPickup(relic, 18, enemy.x + 0.6, enemy.z - 0.6);
+    }
 
     const studChance = enemy.isBoss ? 1.0 : enemy.isElite ? 0.95 : 0.34;
     if (Math.random() < studChance) {
@@ -1122,20 +1220,26 @@ export class GameEngine {
   }
 
   private spawnPickup(
-    kind: 'xp' | 'stud',
+    kind: PickupItem['kind'],
     value: number,
     x: number,
     z: number,
     tier?: PickupItem['tier'],
   ): void {
-    if (this.pickups.length >= MAX_PICKUPS_ON_GROUND) {
+    const isRelic = kind === 'magnet' || kind === 'heal' || kind === 'frenzy';
+    if (!isRelic && this.pickups.length >= MAX_PICKUPS_ON_GROUND) {
       // 合并最早的同类拾取物以维持上限
       const idx = this.pickups.findIndex((p) => p.kind === kind && !p.magnetized);
       if (idx >= 0) {
         this.pickups[idx].value += value;
         return;
       }
-      this.pickups.shift();
+      const removeIdx = this.pickups.findIndex(
+        (p) => p.kind === 'xp' || p.kind === 'stud',
+      );
+      if (removeIdx >= 0) {
+        this.pickups.splice(removeIdx, 1);
+      }
     }
 
     this.pickups.push({
@@ -1181,9 +1285,40 @@ export class GameEngine {
             this.player.xpToNext = Math.round(this.player.xpToNext * 1.24 + 10);
             this.pendingLevelUps += 1;
           }
-        } else {
+        } else if (p.kind === 'stud') {
           this.studsThisRun += p.value;
           this.soundEngine.playSfx('stud_pickup');
+        } else if (p.kind === 'heal') {
+          const healAmt = Math.max(12, Math.round(this.player.maxHp * 0.18));
+          this.player.hp = Math.min(this.player.maxHp, this.player.hp + healAmt);
+          this.soundEngine.playSfx('heal_pickup');
+          this.handleDamageNumber({
+            id: this.nextDamageFloatId++,
+            worldX: this.player.x,
+            worldY: 2.4,
+            worldZ: this.player.z,
+            amount: healAmt,
+            color: '#34d399',
+            label: '治愈 +',
+          });
+        } else if (p.kind === 'magnet') {
+          for (let j = 0; j < this.pickups.length; j++) {
+            const item = this.pickups[j];
+            if (item.kind === 'xp' || item.kind === 'stud') {
+              item.magnetized = true;
+            }
+          }
+          this.soundEngine.playSfx('magnet_pickup');
+          this.showBanner('🧲 旋风吸星！全图经验与 Studs 极速汇聚！', '#38bdf8');
+        } else if (p.kind === 'frenzy') {
+          this.player.frenzyTimer = 8.0;
+          this.player.frenzyMaxTimer = 8.0;
+          this.soundEngine.playSfx('frenzy_pickup');
+          this.triggerScreenShake(0.24);
+          this.showBanner(
+            '⚡ 黄金狂热！8 秒全忍术冷却减半 · 移速与连击飙升！',
+            '#fde047',
+          );
         }
       }
     }
@@ -1407,6 +1542,7 @@ export class GameEngine {
         z: e.z,
         isElite: e.isElite,
         isBoss: e.isBoss,
+        isTreasure: e.kind === 'treasure_goblin',
       });
     }
     const isLowHp =
@@ -1436,6 +1572,10 @@ export class GameEngine {
       minimapEnemies,
       cameraZoom: this.saveData.settings.cameraDistance,
       isLowHp,
+      pacing: this.currentPacing,
+      frenzyTimer: this.player.frenzyTimer,
+      frenzyMaxTimer: this.player.frenzyMaxTimer,
+      flowDirectorActive: this.saveData.settings.flowDirectorEnabled,
       bannerText: this.bannerTimer > 0 ? this.bannerText : undefined,
       bannerColor: this.bannerTimer > 0 ? this.bannerColor : undefined,
       upgradeCards:

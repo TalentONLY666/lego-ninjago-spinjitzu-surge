@@ -51,6 +51,9 @@ export class LegoFxSystem {
   private readonly xpGeo = new THREE.OctahedronGeometry(0.26, 0);
   private readonly studBaseGeo = new THREE.CylinderGeometry(0.26, 0.26, 0.1, 14);
   private readonly studTopGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.08, 12);
+  private readonly bowlGeo = new THREE.CylinderGeometry(0.36, 0.2, 0.26, 12);
+  private readonly frenzyGeo = new THREE.OctahedronGeometry(0.38, 0);
+  private readonly magnetArcGeo = new THREE.TorusGeometry(0.28, 0.09, 8, 16, Math.PI);
 
   private readonly colorMatCache = new Map<string, THREE.MeshStandardMaterial>();
   private readonly xpMat = new THREE.MeshStandardMaterial({
@@ -60,6 +63,34 @@ export class LegoFxSystem {
     roughness: 0.18,
     metalness: 0.2,
   });
+  private readonly healMat = new THREE.MeshStandardMaterial({
+    color: '#10b981',
+    emissive: '#34d399',
+    emissiveIntensity: 0.55,
+    roughness: 0.25,
+    metalness: 0.2,
+  });
+  private readonly frenzyMat = new THREE.MeshStandardMaterial({
+    color: '#fbbf24',
+    emissive: '#f97316',
+    emissiveIntensity: 0.78,
+    roughness: 0.15,
+    metalness: 0.65,
+  });
+  private readonly magnetRedMat = new THREE.MeshStandardMaterial({
+    color: '#ef4444',
+    emissive: '#dc2626',
+    emissiveIntensity: 0.45,
+    roughness: 0.25,
+    metalness: 0.4,
+  });
+  private readonly magnetBlueMat = new THREE.MeshStandardMaterial({
+    color: '#3b82f6',
+    emissive: '#2563eb',
+    emissiveIntensity: 0.45,
+    roughness: 0.25,
+    metalness: 0.4,
+  });
   private readonly studMats: Record<NonNullable<PickupItem['tier']>, THREE.MeshStandardMaterial>;
 
   // 对象池
@@ -68,9 +99,17 @@ export class LegoFxSystem {
   private readonly activeFxList: ActiveFx[] = [];
 
   // 地面拾取物同步池
-  private readonly activePickups = new Map<number, { group: THREE.Object3D; kind: 'xp' | 'stud' }>();
+  private readonly activePickups = new Map<
+    number,
+    { group: THREE.Object3D; kind: PickupItem['kind'] }
+  >();
   private readonly freeXpPool: THREE.Mesh[] = [];
   private readonly freeStudPool: THREE.Group[] = [];
+  private readonly freeRelicPools: Record<'magnet' | 'heal' | 'frenzy', THREE.Group[]> = {
+    magnet: [],
+    heal: [],
+    frenzy: [],
+  };
   private elapsedTime = 0;
 
   constructor(scene: THREE.Scene) {
@@ -530,7 +569,7 @@ export class LegoFxSystem {
           mesh.visible = true;
           this.root.add(mesh);
           entry = { group: mesh, kind: 'xp' };
-        } else {
+        } else if (item.kind === 'stud') {
           const g = this.freeStudPool.pop() ?? this.createStudMesh();
           const tier = item.tier ?? 'gold';
           const mat = this.studMats[tier];
@@ -540,17 +579,26 @@ export class LegoFxSystem {
           g.visible = true;
           this.root.add(g);
           entry = { group: g, kind: 'stud' };
+        } else {
+          const g =
+            this.freeRelicPools[item.kind].pop() ?? this.createRelicMesh(item.kind);
+          g.visible = true;
+          this.root.add(g);
+          entry = { group: g, kind: item.kind };
         }
         this.activePickups.set(item.id, entry);
       }
 
-      const bob = Math.sin(this.elapsedTime * 4.5 + item.id * 0.7) * 0.1;
+      const isRelic =
+        item.kind === 'magnet' || item.kind === 'heal' || item.kind === 'frenzy';
+      const bob = Math.sin(this.elapsedTime * (isRelic ? 5.2 : 4.5) + item.id * 0.7) * (isRelic ? 0.16 : 0.1);
       entry.group.position.set(
         item.x,
-        (item.magnetized ? 0.58 : 0.34) + bob,
+        (isRelic ? 0.65 : item.magnetized ? 0.58 : 0.34) + bob,
         item.z,
       );
-      entry.group.rotation.y = this.elapsedTime * (item.magnetized ? 6.5 : 2.6) + item.id;
+      entry.group.rotation.y =
+        this.elapsedTime * (isRelic ? 3.2 : item.magnetized ? 6.5 : 2.6) + item.id;
     }
 
     // 回收已被拾取的物体到空闲池
@@ -559,12 +607,42 @@ export class LegoFxSystem {
         entry.group.visible = false;
         if (entry.kind === 'xp') {
           this.freeXpPool.push(entry.group as THREE.Mesh);
-        } else {
+        } else if (entry.kind === 'stud') {
           this.freeStudPool.push(entry.group as THREE.Group);
+        } else {
+          this.freeRelicPools[entry.kind].push(entry.group as THREE.Group);
         }
         this.activePickups.delete(id);
       }
     }
+  }
+
+  private createRelicMesh(kind: 'magnet' | 'heal' | 'frenzy'): THREE.Group {
+    const g = new THREE.Group();
+    if (kind === 'heal') {
+      const bowl = new THREE.Mesh(this.bowlGeo, this.healMat);
+      const rim = new THREE.Mesh(this.studBaseGeo, this.studMats.gold);
+      rim.scale.set(1.45, 0.5, 1.45);
+      rim.position.y = 0.14;
+      const tea = new THREE.Mesh(this.studTopGeo, this.frenzyMat);
+      tea.position.y = 0.2;
+      g.add(bowl, rim, tea);
+    } else if (kind === 'magnet') {
+      const arc = new THREE.Mesh(this.magnetArcGeo, this.magnetRedMat);
+      arc.position.y = 0.08;
+      const tipL = new THREE.Mesh(this.studTopGeo, this.magnetBlueMat);
+      tipL.position.set(-0.28, -0.02, 0);
+      const tipR = new THREE.Mesh(this.studTopGeo, this.magnetBlueMat);
+      tipR.position.set(0.28, -0.02, 0);
+      g.add(arc, tipL, tipR);
+    } else {
+      const crystal = new THREE.Mesh(this.frenzyGeo, this.frenzyMat);
+      crystal.scale.set(0.85, 1.45, 0.85);
+      const base = new THREE.Mesh(this.studBaseGeo, this.studMats.gold);
+      base.position.y = -0.34;
+      g.add(crystal, base);
+    }
+    return g;
   }
 
   private createStudMesh(): THREE.Group {
@@ -672,8 +750,15 @@ export class LegoFxSystem {
     this.xpGeo.dispose();
     this.studBaseGeo.dispose();
     this.studTopGeo.dispose();
+    this.bowlGeo.dispose();
+    this.frenzyGeo.dispose();
+    this.magnetArcGeo.dispose();
 
     this.xpMat.dispose();
+    this.healMat.dispose();
+    this.frenzyMat.dispose();
+    this.magnetRedMat.dispose();
+    this.magnetBlueMat.dispose();
     Object.values(this.studMats).forEach((m) => m.dispose());
     for (const mat of this.colorMatCache.values()) {
       mat.dispose();
@@ -682,6 +767,9 @@ export class LegoFxSystem {
     this.activePickups.clear();
     this.freeXpPool.length = 0;
     this.freeStudPool.length = 0;
+    this.freeRelicPools.magnet.length = 0;
+    this.freeRelicPools.heal.length = 0;
+    this.freeRelicPools.frenzy.length = 0;
     this.scene.remove(this.root);
   }
 }

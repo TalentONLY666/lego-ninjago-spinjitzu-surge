@@ -474,6 +474,33 @@ export class GameModalsView {
             </div>
           </div>
 
+          <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px;">
+            <div class="build-block" style="text-align:center;">
+              <div style="font-size:11px;color:var(--text-dim);">峰值 DPS</div>
+              <div style="font-size:16px;font-weight:900;color:#38bdf8;">${(sum?.peakDps ?? 0).toLocaleString()}</div>
+            </div>
+            <div class="build-block" style="text-align:center;">
+              <div style="font-size:11px;color:var(--text-dim);">绝境逢生</div>
+              <div style="font-size:16px;font-weight:900;color:#fde047;">${sum?.secondWindCount ?? 0} 次</div>
+            </div>
+            <div class="build-block" style="text-align:center;">
+              <div style="font-size:11px;color:var(--text-dim);">盗宝骷髅</div>
+              <div style="font-size:16px;font-weight:900;color:#fbbf24;">${sum?.goblinsKilled ?? 0} 只</div>
+            </div>
+            <div class="build-block" style="text-align:center;">
+              <div style="font-size:11px;color:var(--text-dim);">${victory ? '心流导演' : '败因归因'}</div>
+              <div style="font-size:13px;font-weight:900;color:${victory ? '#34d399' : '#fca5a5'};padding-top:2px;">
+                ${
+                  victory
+                    ? sum?.flowDirectorEnabled
+                      ? '心流开启'
+                      : '固定曲线'
+                    : sum?.defeatedBy || '暗影敌潮'
+                }
+              </div>
+            </div>
+          </div>
+
           <div class="build-block" style="margin-bottom:12px;">
             <div class="build-block-title">最终忍术构筑</div>
             <div style="display:flex;flex-wrap:wrap;gap:8px;">
@@ -609,6 +636,16 @@ export class GameModalsView {
                 ${s.screenShake ? '已开启' : '已关闭'}
               </button>
             </div>
+
+            <div class="setting-row">
+              <div>
+                <div style="font-weight:800;">温和心流导演 AI</div>
+                <div style="font-size:11px;color:var(--text-dim);">0.8x~1.35x 软区间弹性调怪潮并保护升级爽窗</div>
+              </div>
+              <button type="button" class="btn-lego ${s.flowDirectorEnabled ? 'btn-lego-jade' : ''}" data-toggle="flowDirectorEnabled">
+                ${s.flowDirectorEnabled ? '已开启' : '已关闭'}
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -661,7 +698,10 @@ export class GameModalsView {
     this.settingsBackdrop.querySelectorAll<HTMLElement>('[data-toggle]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.callbacks.onUiClick();
-        const key = btn.dataset.toggle as 'showDamageNumbers' | 'screenShake';
+        const key = btn.dataset.toggle as
+          | 'showDamageNumbers'
+          | 'screenShake'
+          | 'flowDirectorEnabled';
         this.settings[key] = !this.settings[key];
         emitChange();
         this.renderSettingsModal();

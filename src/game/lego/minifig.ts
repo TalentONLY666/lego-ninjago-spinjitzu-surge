@@ -511,6 +511,7 @@ export function createLegoEnemyMesh(kind: EnemyKind): LegoEnemyRig {
     serpentine: { main: '#65a30d', accent: '#facc15', dark: '#365314', scale: 1.0 },
     stone_charger: { main: '#3f3f46', accent: '#f97316', dark: '#18181b', scale: 1.32 },
     shadow_elite: { main: '#2e1065', accent: '#c084fc', dark: '#09090b', scale: 1.24 },
+    treasure_goblin: { main: '#fef08a', accent: '#f59e0b', dark: '#78350f', scale: 1.05 },
     boss_samukai: { main: '#f1f5f9', accent: '#dc2626', dark: '#450a0a', scale: 1.95 },
     boss_pythor: { main: '#7c3aed', accent: '#a3e635', dark: '#3b0764', scale: 2.05 },
     boss_garmadon: { main: '#18181b', accent: '#a855f7', dark: '#09090b', scale: 2.3 },
@@ -526,8 +527,10 @@ export function createLegoEnemyMesh(kind: EnemyKind): LegoEnemyRig {
     0.35,
     0.3,
     undefined,
-    isBoss || kind === 'stone_charger' || kind === 'shadow_elite' ? pal.accent : undefined,
-    isBoss ? 0.28 : 0.15,
+    isBoss || kind === 'stone_charger' || kind === 'shadow_elite' || kind === 'treasure_goblin'
+      ? pal.accent
+      : undefined,
+    isBoss ? 0.28 : kind === 'treasure_goblin' ? 0.35 : 0.15,
   );
   const darkMat = getEnemyMat(`${kind}_dark`, pal.dark, 0.55, 0.2);
   const faceMat = getEnemyMat(
@@ -688,6 +691,18 @@ export function createLegoEnemyMesh(kind: EnemyKind): LegoEnemyRig {
     cape.rotation.x = 0.2;
     registerMesh(cape, accentMat);
     bodyRoot.add(cape);
+  } else if (kind === 'treasure_goblin') {
+    // 黄金盗宝骷髅背后背着显眼的乐高黄金宝箱
+    const chestBox = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.42, 0.4), accentMat);
+    chestBox.position.set(0, torsoY + 0.04, -0.34);
+    const chestBand = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.1, 0.42), darkMat);
+    chestBand.position.set(0, torsoY + 0.08, -0.34);
+    const chestGem = new THREE.Mesh(geos.stud, accentMat);
+    chestGem.position.set(0, torsoY + 0.28, -0.34);
+    registerMesh(chestBox, accentMat);
+    registerMesh(chestBand, darkMat);
+    registerMesh(chestGem, accentMat);
+    bodyRoot.add(chestBox, chestBand, chestGem);
   }
 
   // 手臂（萨穆凯 & 加满都有 4 条手臂！）
@@ -721,7 +736,7 @@ export function createLegoEnemyMesh(kind: EnemyKind): LegoEnemyRig {
         bow.position.set(0, -0.26, 0.22);
         registerMesh(bow, accentMat);
         pR.add(bow);
-      } else {
+      } else if (kind !== 'treasure_goblin') {
         const bladeR = new THREE.Mesh(geos.swordBlade, accentMat);
         bladeR.position.set(0, -0.26, 0.34);
         bladeR.rotation.x = Math.PI * 0.45;

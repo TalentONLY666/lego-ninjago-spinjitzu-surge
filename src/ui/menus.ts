@@ -22,6 +22,7 @@ import type {
 
 export interface MainMenuCallbacks {
   onStartRun: (mode: GameMode, difficulty: DifficultyId, ninjaId: NinjaId) => void;
+  onToggleFlowDirector: (enabled: boolean) => void;
   onUpdateCustomDifficulty: (partial: Partial<CustomDifficultyConfig>) => void;
   onResetCustomDifficulty: () => void;
   onUpgradeTalent: (id: UpgradeTalentId) => void;
@@ -151,6 +152,21 @@ export class MainMenuView {
               </div>
 
               ${this.selectedDifficulty === 'custom' ? this.renderCustomDifficultyHtml() : ''}
+
+              <div class="flow-director-row">
+                <div>
+                  <div style="font-size:12px;font-weight:800;color:#e2e8f0;">🧠 温和心流导演 AI</div>
+                  <div style="font-size:11px;color:var(--text-dim);">0.8x~1.35x 软区间弹性调节怪潮并保护升级 12 秒爽窗，不锁死天胡秒怪</div>
+                </div>
+                <button
+                  type="button"
+                  class="btn-lego ${this.saveData.settings.flowDirectorEnabled ? 'btn-lego-jade' : ''}"
+                  style="padding:5px 12px;font-size:12px;flex-shrink:0;"
+                  data-action="toggle-flow"
+                >
+                  ${this.saveData.settings.flowDirectorEnabled ? '✓ 已开启' : '已关闭'}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -374,6 +390,12 @@ export class MainMenuView {
     this.root.querySelector('[data-custom-reset]')?.addEventListener('click', () => {
       this.callbacks.onUiClick();
       this.callbacks.onResetCustomDifficulty();
+    });
+
+    this.root.querySelector('[data-action="toggle-flow"]')?.addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      const next = !this.saveData.settings.flowDirectorEnabled;
+      this.callbacks.onToggleFlowDirector(next);
     });
   }
 
