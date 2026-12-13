@@ -202,12 +202,7 @@ export class CinematicDirector {
     overlay.showLetterbox3D(req, () => this.skip());
 
     if (req.kind === 'boss_intro') {
-      this.hooks?.onPlaySfx?.('boss_spawn');
       this.hooks?.onScreenShake?.(0.75);
-    } else if (req.kind === 'victory') {
-      this.hooks?.onPlaySfx?.('victory');
-    } else {
-      this.hooks?.onPlaySfx?.('spinjitzu');
     }
   }
 
@@ -298,7 +293,6 @@ export class CinematicDirector {
         duration: 0.45,
         color,
       });
-      this.hooks?.onPlaySfx?.('upgrade_pick');
     }
 
     if (playerRig) {

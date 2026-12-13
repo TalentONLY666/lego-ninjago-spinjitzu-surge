@@ -315,7 +315,10 @@ export class GameEngine {
       onSynergyTriggered: (_id, _dmg, _x, _z) => this.handleSynergyTriggered(_id),
       onSpawnFx: (fxType, params) => this.dispatchSpawnFx(fxType, params),
       onScreenShake: (intensity) => this.triggerScreenShake(intensity),
-      onPlaySfx: (sfx) => this.soundEngine.playSfx(sfx),
+      onPlaySfx: (sfx) => {
+        if (sfx === 'boss_spawn' && this.saveData.settings.cinematicsEnabled) return;
+        this.soundEngine.playSfx(sfx);
+      },
       onBanner: (text, color) => this.showBanner(text, color ?? '#facc15'),
     };
 
@@ -800,6 +803,7 @@ export class GameEngine {
     this.inputManager.setInGame(false);
     this.soundEngine.setLowHpWarning(false);
     this.soundEngine.setPaused(true);
+    this.soundEngine.stopBgm();
     this.uiManager.showScreen('cinematic');
 
     this.cinematicDirector.start(
@@ -807,7 +811,6 @@ export class GameEngine {
       this.uiManager.getCinematicOverlay(),
       {
         onScreenShake: (intensity) => this.triggerScreenShake(intensity),
-        onPlaySfx: (sfx) => this.soundEngine.playSfx(sfx),
         onComplete: () => {
           this.cinematicFocusBossId = null;
 
