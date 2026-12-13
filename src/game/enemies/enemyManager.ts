@@ -2,6 +2,7 @@ import { BOSSES, ENEMY_DISPLAY_NAMES } from '../config';
 import type {
   BossHudState,
   CombatCallbacks,
+  DodgePromptHudState,
   ElementType,
   EnemyKind,
   EnemyState,
@@ -28,6 +29,7 @@ const ENEMY_SPECS: Record<
   bone_archer: { hp: 43, speed: 3.4, damage: 16, radius: 0.54 },
   shadow_elite: { hp: 245, speed: 4.3, damage: 29, radius: 0.85 },
   treasure_goblin: { hp: 155, speed: 5.5, damage: 0, radius: 0.62 },
+  blood_totem: { hp: 550, speed: 0, damage: 0, radius: 0.72 },
 };
 
 const ELEMENT_COLORS: Record<ElementType, string> = {
@@ -53,15 +55,42 @@ interface EnemyProjectile {
   sourceName?: string;
 }
 
+interface PendingBloodStrike {
+  x: number;
+  z: number;
+  radius: number;
+  timer: number;
+  damage: number;
+  sourceName: string;
+}
+
 interface BossRuntimeState {
   skillStep: number;
-  phase: 'chase' | 'windup_aoe' | 'windup_charge' | 'charging' | 'whirlwind';
+  stage: 1 | 2 | 3;
+  phase:
+    | 'chase'
+    | 'windup_aoe'
+    | 'windup_charge'
+    | 'charging'
+    | 'whirlwind'
+    | 'leap_up'
+    | 'leap_slam'
+    | 'windup_screen_pulse';
   phaseTimer: number;
+  phaseMaxTimer: number;
   targetX: number;
   targetZ: number;
   aoeRadius: number;
   whirlTick: number;
   phaseText: string;
+  leapSlamsLeft: number;
+  p2Triggered: boolean;
+  p3Triggered: boolean;
+  hadTotemsAlive: boolean;
+  totemAttackTimer: number;
+  totemLinkFxTimer: number;
+  p3StrikeTimer: number;
+  chargeTrailTimer: number;
 }
 
 const GRID_CELL_SIZE = 3.5;
@@ -80,6 +109,8 @@ export class EnemyManager {
   private burnTickTimers: Map<number, number> = new Map();
   private bossStates: Map<number, BossRuntimeState> = new Map();
   private spatialGrid: Map<number, EnemyState[]> = new Map();
+  private pendingStrikes: PendingBloodStrike[] = [];
+  private activeDodgePrompt: DodgePromptHudState | null = null;
 
   private nextEnemyId = 1;
   private elapsedSec = 0;
@@ -89,6 +120,8 @@ export class EnemyManager {
   reset(ninjaId: NinjaId = 'kai'): void {
     this.enemies = [];
     this.projectiles = [];
+    this.pendingStrikes = [];
+    this.activeDodgePrompt = null;
     this.stunTimers.clear();
     this.burnTickTimers.clear();
     this.bossStates.clear();
@@ -97,6 +130,10 @@ export class EnemyManager {
     this.elapsedSec = 0;
     this.ninjaId = ninjaId;
     this.lastDamageSourceName = '暗影敌潮';
+  }
+
+  getActiveDodgePrompt(): DodgePromptHudState | null {
+    return this.activeDodgePrompt;
   }
 
   getLastDamageSource(): string {
@@ -147,18 +184,31 @@ export class EnemyManager {
         shockTimer: 0,
         chillTimer: 0,
         stateTimer: 0,
-        attackCooldown: 2.2,
+        attackCooldown: 1.75,
+        visualY: 0,
+        damageReduction: 0,
+        vulnTimer: 0,
       };
       this.enemies.push(boss);
       this.bossStates.set(boss.id, {
         skillStep: 0,
+        stage: 1,
         phase: 'chase',
         phaseTimer: 0,
+        phaseMaxTimer: 1,
         targetX: x,
         targetZ: z,
         aoeRadius: 4.5,
         whirlTick: 0,
-        phaseText: bCfg.skillsDesc,
+        phaseText: kind === 'boss_samukai' ? '跃空砸地与赤刃冲锋' : bCfg.skillsDesc,
+        leapSlamsLeft: 1,
+        p2Triggered: false,
+        p3Triggered: false,
+        hadTotemsAlive: false,
+        totemAttackTimer: 2.2,
+        totemLinkFxTimer: 0.3,
+        p3StrikeTimer: 3.0,
+        chargeTrailTimer: 0.18,
       });
       return boss;
     }
@@ -246,10 +296,12 @@ export class EnemyManager {
     const shockVuln = enemy.shockTimer > 0 ? 1.15 : 1.0;
     const zaneIceVuln =
       this.ninjaId === 'zane' && enemy.chillTimer > 0 ? 1.12 : 1.0;
+    const shieldMult = 1 - Math.max(0, Math.min(0.9, enemy.damageReduction ?? 0));
+    const breakVuln = (enemy.vulnTimer ?? 0) > 0 ? 1.4 : 1.0;
 
     const finalDamage = Math.max(
       1,
-      Math.round(rawDamage * shockVuln * zaneIceVuln),
+      Math.round(rawDamage * shockVuln * zaneIceVuln * shieldMult * breakVuln),
     );
     enemy.hp -= finalDamage;
     enemy.flashTimer = 0.12;
@@ -264,20 +316,29 @@ export class EnemyManager {
       enemy.chillTimer = Math.max(enemy.chillTimer, 3.0);
     }
 
+    const isBrokenHit = breakVuln > 1.0;
     callbacks.onDamageNumber({
       id: Math.floor(Math.random() * 1_000_000_000),
       worldX: enemy.x + (Math.random() - 0.5) * 0.4,
-      worldY: enemy.isBoss ? 2.6 : 1.35,
+      worldY: enemy.isBoss ? 2.6 + (enemy.visualY ?? 0) : 1.35,
       worldZ: enemy.z,
       amount: finalDamage,
-      color: isSynergy
-        ? '#fde047'
-        : isCrit
-          ? '#fb923c'
-          : ELEMENT_COLORS[element],
-      isCrit,
+      color: isBrokenHit
+        ? '#f97316'
+        : isSynergy
+          ? '#fde047'
+          : isCrit
+            ? '#fb923c'
+            : ELEMENT_COLORS[element],
+      isCrit: isCrit || isBrokenHit,
       isSynergy,
-      label: isSynergy ? '连携' : isCrit ? '暴击' : undefined,
+      label: isBrokenHit
+        ? '破防'
+        : isSynergy
+          ? '连携'
+          : isCrit
+            ? '暴击'
+            : undefined,
     });
 
     callbacks.onHitEnemy(enemy, finalDamage, element, isCrit);
@@ -323,6 +384,25 @@ export class EnemyManager {
 
     const cfg = BOSSES[best.kind];
     const runtime = this.bossStates.get(best.id);
+    let phaseText = runtime?.phaseText ?? cfg.skillsDesc;
+    if (best.kind === 'boss_samukai' && runtime) {
+      const stagePrefix =
+        runtime.stage === 3
+          ? '[P3 · 猩红雷暴狂暴]'
+          : runtime.stage === 2
+            ? '[P2 · 血雷图腾阵]'
+            : '[P1 · 血雷降临]';
+      if ((best.vulnTimer ?? 0) > 0) {
+        phaseText = `${stagePrefix} 💥 破防眩晕！全伤害 ×1.4 (${(best.vulnTimer ?? 0).toFixed(1)}s)`;
+      } else if ((best.damageReduction ?? 0) > 0) {
+        const left = this.enemies.filter(
+          (e) => e.kind === 'blood_totem' && e.ownerBossId === best.id && e.hp > 0,
+        ).length;
+        phaseText = `${stagePrefix} 🛡 图腾庇护 75% 减伤 · 剩 ${left}/3 根图腾`;
+      } else {
+        phaseText = `${stagePrefix} ${runtime.phaseText}`;
+      }
+    }
     return {
       id: best.id,
       kind: best.kind,
@@ -330,7 +410,7 @@ export class EnemyManager {
       title: cfg.title,
       hp: Math.ceil(best.hp),
       maxHp: best.maxHp,
-      phaseText: runtime?.phaseText ?? cfg.skillsDesc,
+      phaseText,
     };
   }
 
@@ -342,13 +422,22 @@ export class EnemyManager {
     callbacks: CombatCallbacks,
     onPlayerDamaged: (info: PlayerDamageInfo) => void,
     onPlayerRevived: () => void,
+    onPerfectDodge?: () => void,
   ): void {
     this.elapsedSec += dt;
+    this.activeDodgePrompt = null;
 
     // 1. 更新状态计时与灼烧跳字，同时剔除已死亡怪物
     const alive: EnemyState[] = [];
     for (const e of this.enemies) {
       if (e.hp <= 0) {
+        if (e.kind === 'boss_samukai') {
+          for (const other of this.enemies) {
+            if (other.kind === 'blood_totem' && other.ownerBossId === e.id) {
+              other.hp = 0;
+            }
+          }
+        }
         this.cleanupEnemyMaps(e.id);
         continue;
       }
@@ -356,6 +445,7 @@ export class EnemyManager {
       if (e.flashTimer > 0) e.flashTimer = Math.max(0, e.flashTimer - dt);
       if (e.shockTimer > 0) e.shockTimer = Math.max(0, e.shockTimer - dt);
       if (e.chillTimer > 0) e.chillTimer = Math.max(0, e.chillTimer - dt);
+      if ((e.vulnTimer ?? 0) > 0) e.vulnTimer = Math.max(0, (e.vulnTimer ?? 0) - dt);
       if (e.attackCooldown > 0) {
         e.attackCooldown = Math.max(0, e.attackCooldown - dt);
       }
@@ -417,20 +507,25 @@ export class EnemyManager {
             dt,
             chillFactor,
             player,
+            world,
             callbacks,
             onPlayerDamaged,
             onPlayerRevived,
+            onPerfectDodge,
           );
-        } else {
+        } else if (e.kind !== 'blood_totem') {
           this.updateMinionBehavior(e, dt, chillFactor, player, callbacks);
         }
       } else {
         e.vx = 0;
         e.vz = 0;
+        if (e.isBoss && (e.visualY ?? 0) > 0) {
+          e.visualY = Math.max(0, (e.visualY ?? 0) - dt * 18);
+        }
       }
 
-      // 非冲锋状态施加邻近排斥分离力，防止怪物全部挤成一团
-      if (e.chargePhase !== 'charging') {
+      // 非冲锋状态且非图腾施加邻近排斥分离力，防止怪物全部挤成一团
+      if (e.chargePhase !== 'charging' && e.kind !== 'blood_totem') {
         const sep = this.computeSeparationForce(e);
         e.x += sep.fx * dt;
         e.z += sep.fz * dt;
@@ -442,9 +537,11 @@ export class EnemyManager {
       e.x = clamped.x;
       e.z = clamped.z;
 
-      // 与玩家身体接触扣血判定（盗宝骷髅不造成碰撞伤害）
+      // 与玩家身体接触扣血判定（盗宝骷髅、图腾、以及处于高空中的 Boss 不造成碰撞伤害）
       if (
         e.kind !== 'treasure_goblin' &&
+        e.kind !== 'blood_totem' &&
+        (e.visualY ?? 0) <= 0.8 &&
         !playerTookDamageThisFrame &&
         player.invulnTimer <= 0 &&
         player.hp > 0
@@ -466,7 +563,16 @@ export class EnemyManager {
       }
     }
 
-    // 4. 更新敌方投射物
+    // 4. 更新延迟血雷落点（萨穆凯冲锋/图腾/P3预判雷劈）
+    this.updatePendingBloodStrikes(
+      dt,
+      player,
+      callbacks,
+      onPlayerDamaged,
+      onPlayerRevived,
+    );
+
+    // 5. 更新敌方投射物
     this.updateEnemyProjectiles(
       dt,
       player,
@@ -662,12 +768,30 @@ export class EnemyManager {
     dt: number,
     chillFactor: number,
     player: PlayerState,
+    world: WorldQuery,
     callbacks: CombatCallbacks,
     onPlayerDamaged: (info: PlayerDamageInfo) => void,
     onPlayerRevived: () => void,
+    onPerfectDodge?: () => void,
   ): void {
     const state = this.bossStates.get(boss.id);
     if (!state) return;
+
+    if (boss.kind === 'boss_samukai') {
+      this.updateSamukaiBehavior(
+        boss,
+        state,
+        dt,
+        chillFactor,
+        player,
+        world,
+        callbacks,
+        onPlayerDamaged,
+        onPlayerRevived,
+        onPerfectDodge,
+      );
+      return;
+    }
 
     const dx = player.x - boss.x;
     const dz = player.z - boss.z;
@@ -800,46 +924,7 @@ export class EnemyManager {
     const step = state.skillStep % 3;
     state.skillStep += 1;
 
-    if (boss.kind === 'boss_samukai') {
-      if (step === 0) {
-        // 四臂骨刃横扫（圆圈红圈预警）
-        state.phase = 'windup_aoe';
-        state.phaseTimer = 0.85;
-        state.targetX = boss.x;
-        state.targetZ = boss.z;
-        state.aoeRadius = 4.6;
-        state.phaseText = '四臂骨刃横扫蓄力中！';
-        callbacks.onSpawnFx('warn_circle', {
-          x: boss.x,
-          z: boss.z,
-          radius: state.aoeRadius,
-          duration: 0.85,
-          color: '#ef4444',
-        });
-      } else if (step === 1) {
-        // 狂暴红线冲锋
-        state.phase = 'windup_charge';
-        state.phaseTimer = 0.9;
-        boss.chargeDirX = dirX;
-        boss.chargeDirZ = dirZ;
-        state.phaseText = '狂暴冲锋瞄准！';
-        callbacks.onSpawnFx('charge_line', {
-          x: boss.x,
-          z: boss.z,
-          dirX,
-          dirZ,
-          length: 13.0,
-          width: 2.2,
-          duration: 0.9,
-          color: '#ef4444',
-        });
-      } else {
-        // 召唤骷髅突击队
-        state.phaseText = '召唤骷髅突击队！';
-        this.summonMinionsAround(boss.x, boss.z, 'skeleton', 4, boss.maxHp / 2600, boss.damage / 24);
-        boss.attackCooldown = 2.6;
-      }
-    } else if (boss.kind === 'boss_pythor') {
+    if (boss.kind === 'boss_pythor') {
       if (step === 0) {
         // 毒液扇形弹幕
         state.phaseText = '毒液扇形弹幕！';
@@ -920,6 +1005,530 @@ export class EnemyManager {
         state.phaseText = '暗影军团降临！';
         this.summonMinionsAround(boss.x, boss.z, 'shadow_elite', 2, boss.maxHp / 11500, boss.damage / 42);
         boss.attackCooldown = 3.0;
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 萨穆凯 (Samukai) 专属三阶段「血雷天降」重做 AI
+  // ------------------------------------------------------------------
+
+  private updateSamukaiBehavior(
+    boss: EnemyState,
+    state: BossRuntimeState,
+    dt: number,
+    chillFactor: number,
+    player: PlayerState,
+    world: WorldQuery,
+    callbacks: CombatCallbacks,
+    onPlayerDamaged: (info: PlayerDamageInfo) => void,
+    onPlayerRevived: () => void,
+    onPerfectDodge?: () => void,
+  ): void {
+    const hpRatio = boss.hp / Math.max(1, boss.maxHp);
+
+    // 1. 阶段切换检查：70% 血进 P2 血雷图腾阵；35% 血进 P3 猩红雷暴狂暴
+    if (!state.p2Triggered && hpRatio <= 0.7) {
+      state.p2Triggered = true;
+      state.stage = 2;
+      this.spawnSamukaiBloodTotems(boss, state, world, callbacks);
+    }
+    if (!state.p3Triggered && hpRatio <= 0.35) {
+      state.p3Triggered = true;
+      state.stage = 3;
+      boss.speed = Math.max(boss.speed, 6.3);
+      callbacks.onScreenShake(0.65);
+      callbacks.onPlaySfx('blood_thunder');
+      callbacks.onSpawnFx('blood_pillar', {
+        x: boss.x,
+        z: boss.z,
+        radius: 6.2,
+        color: '#ef4444',
+      });
+      callbacks.onBanner(
+        '🔥 萨穆凯狂暴觉醒【猩红雷暴形态】！二连跃空砸地 + 高频血雷天罚来袭！',
+        '#ef4444',
+      );
+    }
+
+    // 2. 血雷图腾存续监控与破防眩晕机制
+    if (state.hadTotemsAlive) {
+      const aliveTotems = this.enemies.filter(
+        (e) => e.kind === 'blood_totem' && e.ownerBossId === boss.id && e.hp > 0,
+      );
+      if (aliveTotems.length > 0) {
+        boss.damageReduction = 0.75;
+        state.totemLinkFxTimer -= dt;
+        if (state.totemLinkFxTimer <= 0) {
+          state.totemLinkFxTimer = 0.45;
+          for (const t of aliveTotems) {
+            callbacks.onSpawnFx('lightning', {
+              x: t.x,
+              z: t.z,
+              tx: boss.x,
+              tz: boss.z,
+              color: '#ef4444',
+            });
+          }
+        }
+        state.totemAttackTimer -= dt;
+        if (state.totemAttackTimer <= 0) {
+          state.totemAttackTimer = 2.6;
+          this.scheduleBloodStrike(
+            player.x + (Math.random() - 0.5) * 1.6,
+            player.z + (Math.random() - 0.5) * 1.6,
+            2.9,
+            0.9,
+            Math.round(boss.damage * 0.9),
+            ENEMY_DISPLAY_NAMES.blood_totem,
+            callbacks,
+          );
+        }
+      } else {
+        // 3 根图腾全破 -> 立刻解除减伤 + 3秒破防眩晕 + 6秒 1.4x 易伤！
+        state.hadTotemsAlive = false;
+        boss.damageReduction = 0;
+        boss.vulnTimer = 6.0;
+        boss.visualY = 0;
+        state.phase = 'chase';
+        this.activeDodgePrompt = null;
+        this.stunTimers.set(boss.id, 3.0);
+        callbacks.onPlaySfx('totem_break');
+        callbacks.onScreenShake(0.7);
+        callbacks.onSpawnFx('shockwave', {
+          x: boss.x,
+          z: boss.z,
+          radius: 7.5,
+          duration: 0.6,
+          color: '#fde047',
+        });
+        callbacks.onBanner(
+          '💥 血雷图腾全破！萨穆凯破防眩晕 3 秒，承受全伤害 ×1.4！',
+          '#fde047',
+        );
+        return;
+      }
+    }
+
+    // 3. P3 猩红雷暴期间每 3.2s 预判在玩家落位劈落一道血雷
+    if (state.stage === 3 && state.phase !== 'windup_screen_pulse') {
+      state.p3StrikeTimer -= dt;
+      if (state.p3StrikeTimer <= 0) {
+        state.p3StrikeTimer = 3.2;
+        const predX = player.x + player.vx * 0.35;
+        const predZ = player.z + player.vz * 0.35;
+        this.scheduleBloodStrike(
+          predX,
+          predZ,
+          2.8,
+          0.85,
+          Math.round(boss.damage * 0.95),
+          ENEMY_DISPLAY_NAMES.boss_samukai,
+          callbacks,
+        );
+      }
+    }
+
+    const dx = player.x - boss.x;
+    const dz = player.z - boss.z;
+    const dist = Math.hypot(dx, dz) || 0.001;
+    const dirX = dx / dist;
+    const dirZ = dz / dist;
+    const cdMult = state.stage === 3 ? 0.65 : 1.0;
+
+    // 4. 招式进行中状态机
+    if (state.phase === 'leap_up') {
+      // 升空至 7.5m 血雷悬空蓄力（还原 MP4），地面红圈锁定目标位置
+      boss.vx = 0;
+      boss.vz = 0;
+      state.phaseTimer -= dt;
+      const elapsedRatio = 1 - Math.max(0, state.phaseTimer / Math.max(0.01, state.phaseMaxTimer));
+      boss.visualY = Math.sin(Math.min(1, elapsedRatio) * Math.PI * 0.5) * 7.5;
+      if (elapsedRatio < 0.42) {
+        state.targetX += (player.x - state.targetX) * Math.min(1, dt * 4.5);
+        state.targetZ += (player.z - state.targetZ) * Math.min(1, dt * 4.5);
+      }
+      if (state.phaseTimer <= 0) {
+        state.phase = 'leap_slam';
+        state.phaseMaxTimer = 0.2;
+        state.phaseTimer = 0.2;
+        state.phaseText = '陨石赤刃砸地冲击！';
+      }
+      return;
+    }
+
+    if (state.phase === 'leap_slam') {
+      state.phaseTimer -= dt;
+      const ratio = 1 - Math.max(0, state.phaseTimer / Math.max(0.01, state.phaseMaxTimer));
+      boss.x += (state.targetX - boss.x) * Math.min(1, dt * 16);
+      boss.z += (state.targetZ - boss.z) * Math.min(1, dt * 16);
+      boss.visualY = Math.max(0, (1 - ratio) * 7.5);
+      boss.vx = 0;
+      boss.vz = 0;
+
+      if (state.phaseTimer <= 0) {
+        boss.x = state.targetX;
+        boss.z = state.targetZ;
+        boss.visualY = 0;
+
+        const r = state.aoeRadius;
+        const pdx = player.x - boss.x;
+        const pdz = player.z - boss.z;
+        if (pdx * pdx + pdz * pdz <= (r + 0.55) ** 2) {
+          this.applyDamageToPlayer(
+            Math.round(boss.damage * 1.45),
+            player,
+            callbacks,
+            onPlayerDamaged,
+            onPlayerRevived,
+            ENEMY_DISPLAY_NAMES.boss_samukai,
+          );
+        }
+
+        callbacks.onPlaySfx('blood_thunder');
+        callbacks.onScreenShake(0.62);
+        callbacks.onSpawnFx('blood_pillar', {
+          x: boss.x,
+          z: boss.z,
+          radius: r,
+          color: '#ef4444',
+        });
+
+        this.spawnRadialProjectiles(
+          boss.x,
+          boss.z,
+          state.stage === 3 ? 8 : 4,
+          11.2,
+          Math.round(boss.damage * 0.8),
+          '#ef4444',
+        );
+
+        state.leapSlamsLeft -= 1;
+        if (state.leapSlamsLeft > 0) {
+          state.phase = 'leap_up';
+          state.phaseMaxTimer = 0.68;
+          state.phaseTimer = 0.68;
+          state.targetX = player.x;
+          state.targetZ = player.z;
+          state.aoeRadius = 5.0;
+          state.phaseText = '猩红二连天降锁定！';
+          callbacks.onSpawnFx('warn_circle', {
+            x: state.targetX,
+            z: state.targetZ,
+            radius: state.aoeRadius,
+            duration: 0.85,
+            color: '#ef4444',
+          });
+        } else {
+          state.phase = 'chase';
+          boss.attackCooldown = 1.85 * cdMult;
+        }
+      }
+      return;
+    }
+
+    if (state.phase === 'windup_screen_pulse') {
+      boss.vx = 0;
+      boss.vz = 0;
+      state.phaseTimer -= dt;
+      const ratio = 1 - Math.max(0, state.phaseTimer / Math.max(0.01, state.phaseMaxTimer));
+      boss.visualY = Math.min(6.0, ratio * 7.5);
+      this.activeDodgePrompt = {
+        title: '⚡ 血雷天罚即将引爆！请立刻闪避！',
+        keyHint: '按 [Space / Shift] 瞬步躲避',
+        timeLeftSec: Math.max(0, state.phaseTimer),
+        maxSec: state.phaseMaxTimer,
+        color: '#ef4444',
+      };
+
+      if (state.phaseTimer <= 0) {
+        boss.visualY = 0;
+        this.activeDodgePrompt = null;
+        callbacks.onPlaySfx('blood_thunder');
+        callbacks.onScreenShake(0.85);
+        callbacks.onSpawnFx('screen_pulse', {
+          x: boss.x,
+          z: boss.z,
+          radius: 30,
+          color: '#ef4444',
+        });
+
+        if (player.isDashing || player.invulnTimer > 0) {
+          onPerfectDodge?.();
+        } else {
+          this.applyDamageToPlayer(
+            Math.round(boss.damage * 1.45),
+            player,
+            callbacks,
+            onPlayerDamaged,
+            onPlayerRevived,
+            `${ENEMY_DISPLAY_NAMES.boss_samukai} · 血雷天罚`,
+          );
+        }
+
+        state.phase = 'chase';
+        boss.attackCooldown = 2.0 * cdMult;
+      }
+      return;
+    }
+
+    if (state.phase === 'windup_aoe') {
+      boss.vx = 0;
+      boss.vz = 0;
+      state.phaseTimer -= dt;
+      if (state.phaseTimer <= 0) {
+        const r = state.aoeRadius;
+        const pdx = player.x - state.targetX;
+        const pdz = player.z - state.targetZ;
+        if (pdx * pdx + pdz * pdz <= (r + 0.5) ** 2) {
+          this.applyDamageToPlayer(
+            Math.round(boss.damage * 1.2),
+            player,
+            callbacks,
+            onPlayerDamaged,
+            onPlayerRevived,
+            ENEMY_DISPLAY_NAMES.boss_samukai,
+          );
+        }
+        callbacks.onScreenShake(0.35);
+        callbacks.onSpawnFx('blood_pillar', {
+          x: state.targetX,
+          z: state.targetZ,
+          radius: r,
+          color: '#ef4444',
+        });
+        this.spawnRadialProjectiles(
+          boss.x,
+          boss.z,
+          state.stage >= 2 ? 6 : 4,
+          10.5,
+          Math.round(boss.damage * 0.78),
+          '#ef4444',
+        );
+        state.phase = 'chase';
+        boss.attackCooldown = 1.8 * cdMult;
+      }
+      return;
+    }
+
+    if (state.phase === 'windup_charge') {
+      boss.vx = 0;
+      boss.vz = 0;
+      state.phaseTimer -= dt;
+      if (state.phaseTimer <= 0) {
+        state.phase = 'charging';
+        state.phaseTimer = 0.62;
+        state.chargeTrailTimer = 0.14;
+      }
+      return;
+    }
+
+    if (state.phase === 'charging') {
+      const spd = 17.5 * chillFactor;
+      boss.vx = (boss.chargeDirX ?? dirX) * spd;
+      boss.vz = (boss.chargeDirZ ?? dirZ) * spd;
+      boss.x += boss.vx * dt;
+      boss.z += boss.vz * dt;
+
+      state.chargeTrailTimer -= dt;
+      if (state.chargeTrailTimer <= 0) {
+        state.chargeTrailTimer = 0.19;
+        this.scheduleBloodStrike(
+          boss.x,
+          boss.z,
+          2.6,
+          0.85,
+          Math.round(boss.damage * 0.9),
+          ENEMY_DISPLAY_NAMES.boss_samukai,
+          callbacks,
+        );
+      }
+
+      state.phaseTimer -= dt;
+      if (state.phaseTimer <= 0) {
+        state.phase = 'chase';
+        boss.attackCooldown = 1.75 * cdMult;
+      }
+      return;
+    }
+
+    // 5. 常规追击与按阶段出招循环
+    boss.visualY = 0;
+    const chaseSpd = boss.speed * chillFactor;
+    boss.vx = dirX * chaseSpd;
+    boss.vz = dirZ * chaseSpd;
+    boss.x += boss.vx * dt;
+    boss.z += boss.vz * dt;
+
+    if (boss.attackCooldown > 0) return;
+
+    const cycleMod = state.stage >= 2 ? 4 : 3;
+    const step = state.skillStep % cycleMod;
+    state.skillStep += 1;
+
+    if (step === 0) {
+      state.phase = 'leap_up';
+      state.phaseMaxTimer = 0.72;
+      state.phaseTimer = 0.72;
+      state.leapSlamsLeft = state.stage === 3 ? 2 : 1;
+      state.targetX = player.x;
+      state.targetZ = player.z;
+      state.aoeRadius = 5.2;
+      state.phaseText = state.stage === 3 ? '猩红二连血雷天降！' : '血雷陨石天降蓄力！';
+      callbacks.onSpawnFx('warn_circle', {
+        x: state.targetX,
+        z: state.targetZ,
+        radius: state.aoeRadius,
+        duration: 0.9,
+        color: '#ef4444',
+      });
+    } else if (step === 1) {
+      state.phase = 'windup_charge';
+      state.phaseTimer = 0.75;
+      boss.chargeDirX = dirX;
+      boss.chargeDirZ = dirZ;
+      state.phaseText = '赤刃雷影冲锋瞄准！';
+      callbacks.onSpawnFx('charge_line', {
+        x: boss.x,
+        z: boss.z,
+        dirX,
+        dirZ,
+        length: 14.5,
+        width: 2.3,
+        duration: 0.75,
+        color: '#ef4444',
+      });
+    } else if (step === 2) {
+      state.phase = 'windup_aoe';
+      state.phaseTimer = 0.75;
+      state.targetX = boss.x;
+      state.targetZ = boss.z;
+      state.aoeRadius = 4.8;
+      state.phaseText = '四臂赤刃横扫蓄力！';
+      callbacks.onSpawnFx('warn_circle', {
+        x: boss.x,
+        z: boss.z,
+        radius: state.aoeRadius,
+        duration: 0.75,
+        color: '#ef4444',
+      });
+    } else {
+      state.phase = 'windup_screen_pulse';
+      state.phaseMaxTimer = 1.35;
+      state.phaseTimer = 1.35;
+      state.phaseText = '⚡ 血雷天罚蓄力！快按 Space 闪避！';
+      if (player.dashCooldown > 0.75) {
+        player.dashCooldown = 0.75;
+      }
+      callbacks.onPlaySfx('dodge_warn');
+      callbacks.onSpawnFx('warn_circle', {
+        x: boss.x,
+        z: boss.z,
+        radius: 6.5,
+        duration: 1.35,
+        color: '#ef4444',
+      });
+      callbacks.onBanner(
+        '⚡ 萨穆凯释放全屏【血雷天罚】！抓准时机按 [Space] 瞬步闪避！',
+        '#fca5a5',
+      );
+    }
+  }
+
+  private spawnSamukaiBloodTotems(
+    boss: EnemyState,
+    state: BossRuntimeState,
+    world: WorldQuery,
+    callbacks: CombatCallbacks,
+  ): void {
+    state.hadTotemsAlive = true;
+    state.totemAttackTimer = 2.0;
+    boss.damageReduction = 0.75;
+    const hpScale = Math.max(0.85, boss.maxHp / 6200);
+
+    for (let i = 0; i < 3; i++) {
+      const a = (i * Math.PI * 2) / 3 + 0.35;
+      const rawX = boss.x + Math.cos(a) * 9.5;
+      const rawZ = boss.z + Math.sin(a) * 9.5;
+      const res = world.resolveMovement(rawX, rawZ, 1.0);
+      const pos = world.clampToArena(res.x, res.z, 2.5);
+      const totem = this.spawnEnemy('blood_totem', pos.x, pos.z, hpScale, 1.0, false);
+      totem.ownerBossId = boss.id;
+      callbacks.onSpawnFx('blood_pillar', {
+        x: totem.x,
+        z: totem.z,
+        radius: 2.2,
+        color: '#ef4444',
+      });
+    }
+
+    callbacks.onPlaySfx('boss_spawn');
+    callbacks.onScreenShake(0.5);
+    callbacks.onBanner(
+      '🛡 萨穆凯开启【血雷图腾阵】获得 75% 减伤！快走近自动集火击碎 3 根图腾！',
+      '#ef4444',
+    );
+  }
+
+  private scheduleBloodStrike(
+    x: number,
+    z: number,
+    radius: number,
+    delaySec: number,
+    damage: number,
+    sourceName: string,
+    callbacks: CombatCallbacks,
+  ): void {
+    this.pendingStrikes.push({
+      x,
+      z,
+      radius,
+      timer: delaySec,
+      damage,
+      sourceName,
+    });
+    callbacks.onSpawnFx('warn_circle', {
+      x,
+      z,
+      radius,
+      duration: delaySec,
+      color: '#ef4444',
+    });
+  }
+
+  private updatePendingBloodStrikes(
+    dt: number,
+    player: PlayerState,
+    callbacks: CombatCallbacks,
+    onPlayerDamaged: (info: PlayerDamageInfo) => void,
+    onPlayerRevived: () => void,
+  ): void {
+    for (let i = this.pendingStrikes.length - 1; i >= 0; i--) {
+      const s = this.pendingStrikes[i];
+      s.timer -= dt;
+      if (s.timer <= 0) {
+        this.pendingStrikes.splice(i, 1);
+        callbacks.onPlaySfx('blood_thunder');
+        callbacks.onScreenShake(0.24);
+        callbacks.onSpawnFx('blood_pillar', {
+          x: s.x,
+          z: s.z,
+          radius: s.radius,
+          color: '#ef4444',
+        });
+
+        const dx = player.x - s.x;
+        const dz = player.z - s.z;
+        if (dx * dx + dz * dz <= (s.radius + 0.35) ** 2) {
+          this.applyDamageToPlayer(
+            s.damage,
+            player,
+            callbacks,
+            onPlayerDamaged,
+            onPlayerRevived,
+            s.sourceName,
+          );
+        }
       }
     }
   }

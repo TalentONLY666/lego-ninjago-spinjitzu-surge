@@ -86,6 +86,7 @@ export type EnemyKind =
   | 'bone_archer'
   | 'shadow_elite'
   | 'treasure_goblin'
+  | 'blood_totem'
   | 'boss_samukai'
   | 'boss_pythor'
   | 'boss_garmadon';
@@ -409,6 +410,18 @@ export interface EnemyState {
   chargeDirZ?: number;
   chargePhase?: 'idle' | 'windup' | 'charging';
   attackCooldown: number;
+  visualY?: number;
+  damageReduction?: number;
+  vulnTimer?: number;
+  ownerBossId?: number;
+}
+
+export interface DodgePromptHudState {
+  title: string;
+  keyHint: string;
+  timeLeftSec: number;
+  maxSec: number;
+  color: string;
 }
 
 export interface BossHudState {
@@ -576,6 +589,7 @@ export interface HudSnapshot {
   synergies: SynergyStat[];
   support: SupportState | null;
   boss: BossHudState | null;
+  dodgePrompt?: DodgePromptHudState | null;
   nearbyFacility: FacilityState | null;
   facilities: FacilityState[];
   minimapEnemies: MinimapEnemyDot[];

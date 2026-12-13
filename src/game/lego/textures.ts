@@ -326,30 +326,45 @@ export function getEnemyFaceTexture(kind: EnemyKind): THREE.CanvasTexture {
       return;
     }
 
-    if (kind === 'boss_samukai') {
-      ctx.fillStyle = '#e2e8f0';
+    if (kind === 'blood_totem') {
+      ctx.fillStyle = '#18181b';
       ctx.fillRect(0, 0, w, h);
-      // 暗红铁面罩与护额
-      ctx.fillStyle = '#7f1d1d';
-      ctx.fillRect(0, 0, w, 28);
-      ctx.fillStyle = '#b91c1c';
-      ctx.fillRect(cx - 42, cy + 12, 84, 34);
-      // 怒眼
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(cx - 28, cy - 22, 56, 12);
+      ctx.fillStyle = '#fca5a5';
+      ctx.fillRect(cx - 12, cy - 18, 24, 5);
+      return;
+    }
+
+    if (kind === 'boss_samukai') {
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(0, 0, w, h);
+      // 视频风格厚重暗红战盔护额 + 猩红面罩
+      ctx.fillStyle = '#991b1b';
+      ctx.fillRect(0, 0, w, 30);
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(cx - 46, cy + 12, 92, 34);
+      // 炽亮猩红双目
       ctx.fillStyle = '#09090b';
       ctx.beginPath();
-      ctx.arc(cx - 24, cy - 8, 14, 0, Math.PI * 2);
-      ctx.arc(cx + 24, cy - 8, 14, 0, Math.PI * 2);
+      ctx.arc(cx - 24, cy - 7, 15, 0, Math.PI * 2);
+      ctx.arc(cx + 24, cy - 7, 15, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#ef4444';
+      ctx.fillStyle = '#ff3b3b';
       ctx.beginPath();
-      ctx.arc(cx - 24, cy - 8, 6, 0, Math.PI * 2);
-      ctx.arc(cx + 24, cy - 8, 6, 0, Math.PI * 2);
+      ctx.arc(cx - 24, cy - 7, 8, 0, Math.PI * 2);
+      ctx.arc(cx + 24, cy - 7, 8, 0, Math.PI * 2);
       ctx.fill();
-      // 金属獠牙
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(cx - 22, cy + 18, 8, 14);
-      ctx.fillRect(cx - 4, cy + 18, 8, 14);
-      ctx.fillRect(cx + 14, cy + 18, 8, 14);
+      ctx.fillStyle = '#fecaca';
+      ctx.beginPath();
+      ctx.arc(cx - 24, cy - 7, 3.5, 0, Math.PI * 2);
+      ctx.arc(cx + 24, cy - 7, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      // 金属獠牙方口
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(cx - 24, cy + 17, 9, 15);
+      ctx.fillRect(cx - 5, cy + 17, 10, 15);
+      ctx.fillRect(cx + 15, cy + 17, 9, 15);
       return;
     }
 

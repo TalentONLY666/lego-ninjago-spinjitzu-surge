@@ -113,6 +113,11 @@ export class GameHudView {
   private bossPhaseEl!: HTMLSpanElement;
   private bossFillEl!: HTMLDivElement;
   private bossHpTextEl!: HTMLSpanElement;
+  private dodgePromptEl!: HTMLDivElement;
+  private dodgeTitleEl!: HTMLDivElement;
+  private dodgeHintEl!: HTMLSpanElement;
+  private dodgeFillEl!: HTMLDivElement;
+  private dodgeVignetteEl!: HTMLDivElement;
 
   // 左下角技能与连携
   private synergyStripEl!: HTMLDivElement;
@@ -160,14 +165,16 @@ export class GameHudView {
     this.dmgLayer.classList.toggle('hidden', !visible);
     if (!visible) {
       this.lowHpVignetteEl.classList.add('hidden');
-      this.damageFlashEl.classList.remove('is-hp-hit', 'is-shield-hit');
+      this.dodgeVignetteEl.classList.add('hidden');
+      this.dodgePromptEl.classList.add('hidden');
+      this.damageFlashEl.classList.remove('is-hp-hit', 'is-shield-hit', 'is-perfect-dodge');
       this.worldHpEl.classList.add('hidden');
     }
   }
 
   /** 触发受击屏幕边缘闪光反馈 */
   public triggerHitFeedback(info: PlayerDamageInfo): void {
-    this.damageFlashEl.classList.remove('is-hp-hit', 'is-shield-hit');
+    this.damageFlashEl.classList.remove('is-hp-hit', 'is-shield-hit', 'is-perfect-dodge');
     // 强制触发回流重播脉冲动画
     void this.damageFlashEl.offsetWidth;
     if (info.hpLost > 0) {
@@ -180,9 +187,24 @@ export class GameHudView {
       window.clearTimeout(this.hitFlashTimeoutId);
     }
     this.hitFlashTimeoutId = window.setTimeout(() => {
-      this.damageFlashEl.classList.remove('is-hp-hit', 'is-shield-hit');
+      this.damageFlashEl.classList.remove('is-hp-hit', 'is-shield-hit', 'is-perfect-dodge');
       this.hitFlashTimeoutId = null;
     }, 340);
+  }
+
+  /** 触发极限闪避正向金青闪光反馈 */
+  public triggerPerfectDodgeFeedback(): void {
+    this.damageFlashEl.classList.remove('is-hp-hit', 'is-shield-hit', 'is-perfect-dodge');
+    void this.damageFlashEl.offsetWidth;
+    this.damageFlashEl.classList.add('is-perfect-dodge');
+
+    if (this.hitFlashTimeoutId !== null) {
+      window.clearTimeout(this.hitFlashTimeoutId);
+    }
+    this.hitFlashTimeoutId = window.setTimeout(() => {
+      this.damageFlashEl.classList.remove('is-hp-hit', 'is-shield-hit', 'is-perfect-dodge');
+      this.hitFlashTimeoutId = null;
+    }, 380);
   }
 
   /** 更新角色头顶 3D 投影微型红血条 */
@@ -326,6 +348,19 @@ export class GameHudView {
       this.bossBoxEl.classList.add('hidden');
     }
 
+    if (snapshot.dodgePrompt) {
+      const dp = snapshot.dodgePrompt;
+      this.dodgePromptEl.classList.remove('hidden');
+      this.dodgeVignetteEl.classList.remove('hidden');
+      this.dodgeTitleEl.textContent = dp.title;
+      this.dodgeHintEl.textContent = `${dp.keyHint} (${dp.timeLeftSec.toFixed(2)}s)`;
+      const pct = dp.maxSec > 0 ? Math.max(0, Math.min(100, (dp.timeLeftSec / dp.maxSec) * 100)) : 0;
+      this.dodgeFillEl.style.width = `${pct.toFixed(1)}%`;
+    } else {
+      this.dodgePromptEl.classList.add('hidden');
+      this.dodgeVignetteEl.classList.add('hidden');
+    }
+
     // 4. 左下角技能、第 5 格援护与连携徽章
     this.updateSynergyStrip(snapshot);
     this.updateSkillSlots(snapshot.skills);
@@ -437,9 +472,10 @@ export class GameHudView {
 
   private buildDom(): void {
     this.hudRoot.innerHTML = `
-      <!-- 全屏受击红闪 & 残血脉动暗角 -->
+      <!-- 全屏受击红闪 & 残血脉动暗角 & 必闪避预警晕影 -->
       <div class="hud-damage-flash" data-hud="damage-flash"></div>
       <div class="hud-low-hp-vignette hidden" data-hud="low-hp-vignette"></div>
+      <div class="hud-dodge-vignette hidden" data-hud="dodge-vignette"></div>
 
       <!-- 左上角 -->
       <div class="lego-panel hud-top-left">
@@ -514,6 +550,15 @@ export class GameHudView {
           </div>
           <div style="text-align:right;font-size:11px;color:#fecaca;margin-top:3px;font-weight:700;" data-hud="boss-hp-text"></div>
         </div>
+        <div class="lego-panel hud-dodge-prompt hidden" data-hud="dodge-prompt">
+          <div class="hud-dodge-head">
+            <div class="hud-dodge-title" data-hud="dodge-title"></div>
+            <span class="hud-dodge-key" data-hud="dodge-hint"></span>
+          </div>
+          <div class="hud-dodge-track">
+            <div class="hud-dodge-fill" data-hud="dodge-fill" style="width:100%"></div>
+          </div>
+        </div>
       </div>
 
       <!-- 底部居中：醒目纯红主血条 + 护盾 + 生命垂危提示 -->
@@ -568,6 +613,7 @@ export class GameHudView {
 
     this.damageFlashEl = q('[data-hud="damage-flash"]');
     this.lowHpVignetteEl = q('[data-hud="low-hp-vignette"]');
+    this.dodgeVignetteEl = q('[data-hud="dodge-vignette"]');
 
     this.avatarEl = q('[data-hud="avatar"]');
     this.ninjaNameEl = q('[data-hud="ninja-name"]');
@@ -619,6 +665,10 @@ export class GameHudView {
     this.bossPhaseEl = q('[data-hud="boss-phase"]');
     this.bossFillEl = q('[data-hud="boss-fill"]');
     this.bossHpTextEl = q('[data-hud="boss-hp-text"]');
+    this.dodgePromptEl = q('[data-hud="dodge-prompt"]');
+    this.dodgeTitleEl = q('[data-hud="dodge-title"]');
+    this.dodgeHintEl = q('[data-hud="dodge-hint"]');
+    this.dodgeFillEl = q('[data-hud="dodge-fill"]');
 
     this.synergyStripEl = q('[data-hud="synergies"]');
     const skillsRow = q('[data-hud="skills-row"]');

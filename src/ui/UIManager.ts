@@ -68,6 +68,7 @@ export interface UICallbacks {
   onDevTriggerVictory(): void;
   onDevToggleGodMode(): void;
   onDevLevelUp(): void;
+  onDevDamageBoss(): void;
   onDevCaptureBattle1080p(): void;
   onPlayUiSfx?: () => void;
 }
@@ -165,6 +166,7 @@ export class UIManager {
       onDevTriggerVictory: () => this.callbacks.onDevTriggerVictory(),
       onDevToggleGodMode: () => this.callbacks.onDevToggleGodMode(),
       onDevLevelUp: () => this.callbacks.onDevLevelUp(),
+      onDevDamageBoss: () => this.callbacks.onDevDamageBoss(),
       onDevCaptureBattle1080p: () => this.callbacks.onDevCaptureBattle1080p(),
       onUiClick: playUi,
     });
@@ -245,6 +247,11 @@ export class UIManager {
   /** 触发屏幕与血条受击反馈 */
   public triggerHitFeedback(info: PlayerDamageInfo): void {
     this.hud.triggerHitFeedback(info);
+  }
+
+  /** 触发极限闪避正向闪光反馈 */
+  public triggerPerfectDodgeFeedback(): void {
+    this.hud.triggerPerfectDodgeFeedback();
   }
 
   /** 更新角色头顶微型红血条 */

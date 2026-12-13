@@ -31,6 +31,7 @@ export interface DevStudioCallbacks {
   onDevTriggerVictory(): void;
   onDevToggleGodMode(): void;
   onDevLevelUp(): void;
+  onDevDamageBoss(): void;
   onDevCaptureBattle1080p(): void;
   onUiClick(): void;
 }
@@ -381,6 +382,7 @@ export class DevStudioView {
               🛡 无敌: ${this.godMode ? '开' : '关'}
             </button>
             <button type="button" class="dev-chip" data-db="levelup">⬆ 升1级</button>
+            <button type="button" class="dev-chip" data-db="dmg-boss">⚡ 削Boss35%血</button>
             <button type="button" class="dev-chip" data-db="shot">📸 无UI截图</button>
           </div>
         `
@@ -418,6 +420,10 @@ export class DevStudioView {
     this.battleBarRoot.querySelector('[data-db="levelup"]')?.addEventListener('click', () => {
       this.callbacks.onUiClick();
       this.callbacks.onDevLevelUp();
+    });
+    this.battleBarRoot.querySelector('[data-db="dmg-boss"]')?.addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      this.callbacks.onDevDamageBoss();
     });
     this.battleBarRoot.querySelector('[data-db="shot"]')?.addEventListener('click', () => {
       this.callbacks.onUiClick();

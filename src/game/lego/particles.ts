@@ -452,6 +452,89 @@ export class LegoFxSystem {
       return;
     }
 
+    // 5.5 全屏血雷天罚猩红脉冲波（急速扩散）
+    if (fxType === 'screen_pulse') {
+      const fxGroup = new THREE.Group();
+      fxGroup.position.set(x, 0.14, z);
+
+      const outerMat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.95,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const innerMat = new THREE.MeshBasicMaterial({
+        color: '#fca5a5',
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const ring = new THREE.Mesh(this.ringGeo, outerMat);
+      ring.rotation.x = -Math.PI * 0.5;
+      const ringInner = new THREE.Mesh(this.discGeo, innerMat);
+      ringInner.rotation.x = -Math.PI * 0.5;
+      fxGroup.add(ring, ringInner);
+
+      this.root.add(fxGroup);
+      this.activeFxList.push({
+        kind: 'screen_pulse',
+        group: fxGroup,
+        age: 0,
+        duration: 0.52,
+        startScale: 1.2,
+        endScale: Math.max(26, radius),
+        spinSpeed: 0,
+        mats: [outerMat, innerMat],
+      });
+      return;
+    }
+
+    // 5.6 血雷天降垂直雷柱 + 碎石飞溅
+    if (fxType === 'blood_pillar') {
+      const fxGroup = new THREE.Group();
+      fxGroup.position.set(x, 0.08, z);
+
+      const pillarMat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.82,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const pillar = new THREE.Mesh(this.pillarGeo, pillarMat);
+      pillar.position.y = 4.8;
+      pillar.scale.set(radius * 0.36, 1.35, radius * 0.36);
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: '#fca5a5',
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const wave = new THREE.Mesh(this.ringGeo, ringMat);
+      wave.rotation.x = -Math.PI * 0.5;
+      fxGroup.add(pillar, wave);
+      this.root.add(fxGroup);
+
+      this.spawnBrickBurst(x, z, '#7f1d1d', 16);
+      this.spawnBrickBurst(x, z, color, 8);
+
+      this.activeFxList.push({
+        kind: 'blood_pillar',
+        group: fxGroup,
+        age: 0,
+        duration: 0.52,
+        startScale: 0.45,
+        endScale: radius,
+        spinSpeed: 6.5,
+        mats: [pillarMat, ringMat],
+      });
+      return;
+    }
+
     // 6. 连携大爆破光柱 / 设施完成冲天光柱
     if (
       fxType.includes('synergy') ||

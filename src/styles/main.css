@@ -2148,3 +2148,73 @@
   font-weight: 800;
   text-align: center;
 }
+
+/* ============================================================
+   Boss 必闪避全屏预警条 & 极限闪避反馈
+   ============================================================ */
+.hud-dodge-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  pointer-events: none;
+  box-shadow: inset 0 0 90px rgba(239, 68, 68, 0.65), inset 0 0 36px rgba(250, 204, 21, 0.45);
+  animation: lowHpVignettePulse 0.45s ease-in-out infinite;
+}
+
+.hud-dodge-prompt {
+  width: 100%;
+  padding: 10px 14px;
+  border-color: #ef4444;
+  background: linear-gradient(135deg, rgba(69, 10, 10, 0.94), rgba(24, 24, 27, 0.94));
+  box-shadow: 0 0 26px rgba(239, 68, 68, 0.55);
+  animation: dodgePromptPulse 0.5s ease-in-out infinite;
+}
+
+.hud-dodge-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.hud-dodge-title {
+  font-size: 13px;
+  font-weight: 900;
+  color: #fecaca;
+}
+
+.hud-dodge-key {
+  font-size: 12px;
+  font-weight: 900;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #fde047;
+  color: #111827;
+  box-shadow: 0 0 12px rgba(253, 224, 71, 0.7);
+}
+
+.hud-dodge-track {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.75);
+  overflow: hidden;
+  border: 1px solid rgba(248, 113, 113, 0.5);
+}
+
+.hud-dodge-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #fde047, #ef4444);
+  transition: width 0.04s linear;
+}
+
+.hud-damage-flash.is-perfect-dodge {
+  box-shadow: inset 0 0 95px rgba(56, 189, 248, 0.85), inset 0 0 38px rgba(250, 204, 21, 0.7);
+  animation: hitFlashShield 0.38s ease-out forwards;
+}
+
+@keyframes dodgePromptPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.02); }
+}

@@ -512,7 +512,8 @@ export function createLegoEnemyMesh(kind: EnemyKind): LegoEnemyRig {
     stone_charger: { main: '#3f3f46', accent: '#f97316', dark: '#18181b', scale: 1.32 },
     shadow_elite: { main: '#2e1065', accent: '#c084fc', dark: '#09090b', scale: 1.24 },
     treasure_goblin: { main: '#fef08a', accent: '#f59e0b', dark: '#78350f', scale: 1.05 },
-    boss_samukai: { main: '#f1f5f9', accent: '#dc2626', dark: '#450a0a', scale: 1.95 },
+    blood_totem: { main: '#1e1b2e', accent: '#ef4444', dark: '#09090b', scale: 1.15 },
+    boss_samukai: { main: '#f8fafc', accent: '#ef4444', dark: '#7f1d1d', scale: 2.0 },
     boss_pythor: { main: '#7c3aed', accent: '#a3e635', dark: '#3b0764', scale: 2.05 },
     boss_garmadon: { main: '#18181b', accent: '#a855f7', dark: '#09090b', scale: 2.3 },
   };
@@ -524,13 +525,23 @@ export function createLegoEnemyMesh(kind: EnemyKind): LegoEnemyRig {
   const accentMat = getEnemyMat(
     `${kind}_accent`,
     pal.accent,
-    0.35,
     0.3,
+    0.35,
     undefined,
-    isBoss || kind === 'stone_charger' || kind === 'shadow_elite' || kind === 'treasure_goblin'
+    isBoss ||
+      kind === 'stone_charger' ||
+      kind === 'shadow_elite' ||
+      kind === 'treasure_goblin' ||
+      kind === 'blood_totem'
       ? pal.accent
       : undefined,
-    isBoss ? 0.28 : kind === 'treasure_goblin' ? 0.35 : 0.15,
+    kind === 'boss_samukai'
+      ? 0.52
+      : isBoss || kind === 'blood_totem'
+        ? 0.36
+        : kind === 'treasure_goblin'
+          ? 0.35
+          : 0.15,
   );
   const darkMat = getEnemyMat(`${kind}_dark`, pal.dark, 0.55, 0.2);
   const faceMat = getEnemyMat(
@@ -547,6 +558,80 @@ export function createLegoEnemyMesh(kind: EnemyKind): LegoEnemyRig {
     mesh.userData.origMat = origMat;
     stateMeshes.push(mesh);
   };
+
+  // 专属分支：血雷图腾（黑红乐高塔身 + 悬浮猩红雷晶 + 地面血雷光环）
+  if (kind === 'blood_totem') {
+    const basePlinth = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.62, 0.72, 0.28, 8),
+      darkMat,
+    );
+    basePlinth.position.y = 0.14;
+    registerMesh(basePlinth, darkMat);
+
+    const pillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.44, 1.45, 8),
+      mainMat,
+    );
+    pillar.position.y = 0.95;
+    registerMesh(pillar, mainMat);
+
+    const collar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.46, 0.46, 0.18, 8),
+      accentMat,
+    );
+    collar.position.y = 1.65;
+    registerMesh(collar, accentMat);
+
+    const crystal = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.42, 0),
+      accentMat,
+    );
+    crystal.position.y = 2.25;
+    registerMesh(crystal, accentMat);
+
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.74, 0.06, 6, 20),
+      accentMat,
+    );
+    ring.rotation.x = Math.PI * 0.5;
+    ring.position.y = 0.08;
+    registerMesh(ring, accentMat);
+
+    bodyRoot.add(basePlinth, pillar, collar, crystal, ring);
+    enableShadows(bodyRoot);
+
+    let totemClock = Math.random() * Math.PI * 2;
+    let totemVisState: 'normal' | 'flash' | 'chill' | 'burn' = 'normal';
+
+    return {
+      group,
+      update(dt, _speed, _facing, flashTimer, chillTimer, burnTimer) {
+        totemClock += dt * 4.2;
+        crystal.position.y = 2.25 + Math.sin(totemClock) * 0.16;
+        crystal.rotation.y += dt * 3.4;
+        ring.rotation.z += dt * 2.2;
+
+        const nextState: 'normal' | 'flash' | 'chill' | 'burn' =
+          flashTimer > 0
+            ? 'flash'
+            : chillTimer > 0
+              ? 'chill'
+              : burnTimer > 0
+                ? 'burn'
+                : 'normal';
+        if (nextState !== totemVisState) {
+          totemVisState = nextState;
+          const mats = getStateMaterials();
+          for (const m of stateMeshes) {
+            m.material =
+              nextState === 'normal'
+                ? (m.userData.origMat as THREE.Material | THREE.Material[])
+                : mats[nextState];
+          }
+        }
+      },
+    };
+  }
 
   // 下半身：蛇怪与派梭采用分段摇摆蛇尾，其余采用乐高短腿
   let legPivotL: THREE.Group | null = null;
@@ -651,17 +736,32 @@ export function createLegoEnemyMesh(kind: EnemyKind): LegoEnemyRig {
     cape.rotation.x = 0.16;
     registerMesh(cape, darkMat);
     bodyRoot.add(cape);
-  } else if (kind === 'boss_samukai') {
+  }
+  let samukaiAuraRing: THREE.Mesh | null = null;
+  if (kind === 'boss_samukai') {
+    // 贴近 MP4 战将造型：暗红平顶战盔 + 额前红晶 + 脚底猩红能量雷环
     const helmet = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.32, 0.34, 0.2, 12),
+      new THREE.CylinderGeometry(0.35, 0.36, 0.26, 12),
       darkMat,
     );
-    helmet.position.y = 0.2;
-    const crest = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.14, 0.12), accentMat);
-    crest.position.y = 0.32;
+    helmet.position.y = 0.21;
+    const crownRim = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.12, 0.58), darkMat);
+    crownRim.position.y = 0.32;
+    const crest = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.15, 0.14), accentMat);
+    crest.position.set(0, 0.31, 0.26);
     registerMesh(helmet, darkMat);
+    registerMesh(crownRim, darkMat);
     registerMesh(crest, accentMat);
-    headGroup.add(helmet, crest);
+    headGroup.add(helmet, crownRim, crest);
+
+    samukaiAuraRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.65, 0.045, 6, 22),
+      accentMat,
+    );
+    samukaiAuraRing.rotation.x = Math.PI * 0.5;
+    samukaiAuraRing.position.y = 0.08;
+    registerMesh(samukaiAuraRing, accentMat);
+    bodyRoot.add(samukaiAuraRing);
   } else if (kind === 'boss_garmadon') {
     // 加满都招牌双层鬼王头盔 + 双金角 + 披风
     const helmBase = new THREE.Mesh(
@@ -787,8 +887,21 @@ export function createLegoEnemyMesh(kind: EnemyKind): LegoEnemyRig {
 
       armPivots.forEach((pivot, idx) => {
         const sign = idx % 2 === 0 ? -1 : 1;
-        pivot.rotation.x = -0.35 + swing * 0.65 * sign;
+        if (kind === 'boss_samukai' && group.position.y > 0.35) {
+          // 升空蓄力时四臂高举张开，还原 MP4 血雷悬空蓄力姿态
+          pivot.rotation.x = -1.25;
+          pivot.rotation.z = sign * 0.72;
+        } else {
+          pivot.rotation.z = 0;
+          pivot.rotation.x = -0.35 + swing * 0.65 * sign;
+        }
       });
+
+      if (samukaiAuraRing) {
+        samukaiAuraRing.rotation.z += dt * 4.0;
+        const pulse = group.position.y > 0.35 ? 1.25 + Math.sin(phase * 1.5) * 0.15 : 1.0;
+        samukaiAuraRing.scale.setScalar(pulse);
+      }
 
       bodyRoot.position.y = speed > 0.1 ? Math.abs(Math.cos(phase)) * 0.05 : 0;
 

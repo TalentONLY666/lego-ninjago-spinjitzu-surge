@@ -78,6 +78,7 @@ const ENEMY_BRICK_COLORS: Record<EnemyKind, string> = {
   bone_archer: '#cbd5e1',
   shadow_elite: '#7c3aed',
   treasure_goblin: '#facc15',
+  blood_totem: '#ef4444',
   boss_samukai: '#f87171',
   boss_pythor: '#a855f7',
   boss_garmadon: '#3f3f46',
@@ -170,6 +171,7 @@ export class GameEngine {
   private camTargetZ = 0;
   private currentCamZoom = DEFAULT_CAMERA_ZOOM;
   private playerHitFlashTimer = 0;
+  private perfectDodgeBoostTimer = 0;
   private nextDamageFloatId = 900000;
 
   // 主循环句柄
@@ -272,6 +274,7 @@ export class GameEngine {
       onDevTriggerVictory: () => this.devTriggerVictory(),
       onDevToggleGodMode: () => this.devToggleGodMode(),
       onDevLevelUp: () => this.devLevelUp(),
+      onDevDamageBoss: () => this.devDamageBoss(),
       onDevCaptureBattle1080p: () => this.devCaptureBattleScreenshot(),
       onPlayUiSfx: () => this.soundEngine.playSfx('ui_click'),
     });
@@ -376,6 +379,7 @@ export class GameEngine {
     this.shakeTimer = 0;
     this.shakeIntensity = 0;
     this.playerHitFlashTimer = 0;
+    this.perfectDodgeBoostTimer = 0;
     this.devCheatUsedThisRun = false;
     this.devGodMode = false;
     this.uiManager.setDevGodMode(false);
@@ -886,6 +890,21 @@ export class GameEngine {
     this.openLevelUpModal();
   }
 
+  private devDamageBoss(): void {
+    if (!this.devModeEnabled || this.phase !== 'playing') return;
+    const boss = this.enemyManager.enemies.find((e) => e.isBoss && e.hp > 0);
+    if (!boss) {
+      this.showBanner('🛠️ 当前场上没有存活 Boss，请先召唤 Boss', '#fca5a5');
+      return;
+    }
+    this.devCheatUsedThisRun = true;
+    const dmg = Math.max(1, Math.round(boss.maxHp * 0.35));
+    boss.hp = Math.max(1, boss.hp - dmg);
+    boss.flashTimer = 0.16;
+    this.soundEngine.playSfx('hit');
+    this.showBanner(`🛠️ 已削减 ${boss.bossName ?? 'Boss'} 35% 生命值`, '#fde047');
+  }
+
   private devCaptureBattleScreenshot(): void {
     if (!this.devModeEnabled) return;
     const ok = captureCanvas1080p(
@@ -1123,6 +1142,7 @@ export class GameEngine {
       this.combatCallbacks,
       (info) => this.handlePlayerDamaged(info),
       () => {},
+      () => this.handlePerfectDodge(),
     );
 
     // 若玩家死亡且无复活次数 -> 结算失败
@@ -1173,6 +1193,9 @@ export class GameEngine {
     this.fxSystem.update(dt);
 
     // 8. 计时衰减：连击、横幅、相机跟随、伤害飘字、HUD 同步
+    if (this.perfectDodgeBoostTimer > 0) {
+      this.perfectDodgeBoostTimer = Math.max(0, this.perfectDodgeBoostTimer - dt);
+    }
     if (this.comboTimer > 0) {
       this.comboTimer = Math.max(0, this.comboTimer - dt);
       if (this.comboTimer <= 0) {
@@ -1219,7 +1242,12 @@ export class GameEngine {
     if (!this.player.isDashing) {
       const len = Math.hypot(moveX, moveZ);
       const frenzySpeedBoost = this.player.frenzyTimer > 0 ? 1.25 : 1.0;
-      const speed = NINJAS[this.ninjaId].baseSpeed * this.player.speedMultiplier * frenzySpeedBoost;
+      const dodgeSpeedBoost = this.perfectDodgeBoostTimer > 0 ? 1.2 : 1.0;
+      const speed =
+        NINJAS[this.ninjaId].baseSpeed *
+        this.player.speedMultiplier *
+        frenzySpeedBoost *
+        dodgeSpeedBoost;
       if (len > 0.01) {
         const nx = moveX / Math.max(1, len);
         const nz = moveZ / Math.max(1, len);
@@ -1310,7 +1338,7 @@ export class GameEngine {
         this.enemyRigs.set(e.id, rig);
       }
 
-      rig.group.position.set(e.x, 0, e.z);
+      rig.group.position.set(e.x, e.visualY ?? 0, e.z);
       const speed = Math.hypot(e.vx, e.vz);
       const facing =
         speed > 0.15
@@ -1506,6 +1534,24 @@ export class GameEngine {
     this.triggerScreenShake(id === 'quake_pull' ? 0.25 : 0.16);
   }
 
+  private handlePerfectDodge(): void {
+    this.soundEngine.playSfx('perfect_dodge');
+    this.uiManager.triggerPerfectDodgeFeedback();
+    this.combatSystem.addCharge(this.player, 25);
+    this.perfectDodgeBoostTimer = 2.5;
+    this.handleDamageNumber({
+      id: this.nextDamageFloatId++,
+      worldX: this.player.x,
+      worldY: 2.4,
+      worldZ: this.player.z,
+      amount: 25,
+      color: '#38bdf8',
+      isCrit: true,
+      label: '✨ 极限闪避 +',
+    });
+    this.showBanner('✨ 极限闪避成功！免伤并奖励 +25% 旋风充能与 2.5s 疾行！', '#38bdf8');
+  }
+
   private handleKillEnemy(enemy: EnemyState): void {
     this.kills += 1;
     this.flowDirector.recordKill();
@@ -1519,9 +1565,13 @@ export class GameEngine {
     this.recentKillsInZone += 1;
     this.recentKillsDecayTimer = 2.5;
 
-    // 充能 Q 键旋风术
-    const chargeAmt = enemy.isBoss ? 36 : enemy.isElite ? 12 : 4;
+    // 充能 Q 键旋风术（击碎血雷图腾额外充能 +15% 并掉治愈茶碗）
+    const chargeAmt = enemy.isBoss ? 36 : enemy.kind === 'blood_totem' ? 15 : enemy.isElite ? 12 : 4;
     this.combatSystem.addCharge(this.player, chargeAmt);
+    if (enemy.kind === 'blood_totem') {
+      this.soundEngine.playSfx('totem_break');
+      this.spawnPickup('heal', 18, enemy.x, enemy.z);
+    }
 
     // 乐高散架积木碎片特效
     this.fxSystem.spawnBrickBurst(
@@ -1959,6 +2009,7 @@ export class GameEngine {
       synergies: this.combatSystem.getSynergies(),
       support: this.supportSystem.getState(),
       boss: this.enemyManager.getActiveBossHud(),
+      dodgePrompt: this.enemyManager.getActiveDodgePrompt(),
       nearbyFacility,
       facilities: this.facilityManager.getStates(),
       minimapEnemies,

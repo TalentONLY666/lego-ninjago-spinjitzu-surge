@@ -268,6 +268,18 @@ export class SoundEngine {
       case 'goblin_spawn':
         this.playGoblinSpawn(ctx, t);
         break;
+      case 'dodge_warn':
+        this.playDodgeWarn(ctx, t);
+        break;
+      case 'blood_thunder':
+        this.playBloodThunder(ctx, t);
+        break;
+      case 'perfect_dodge':
+        this.playPerfectDodge(ctx, t);
+        break;
+      case 'totem_break':
+        this.playTotemBreak(ctx, t);
+        break;
       case 'victory':
         this.playVictory(ctx, t);
         break;
@@ -749,6 +761,37 @@ export class SoundEngine {
       if (!this.sfxGain) return;
       this.playTone(ctx, this.sfxGain, 'sine', f, f * 1.08, t + i * 0.065, 0.11, 0.15);
     });
+  }
+
+  private playDodgeWarn(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    // 急促双拍高音预警：提醒玩家准备 Space 闪避
+    this.playTone(ctx, this.sfxGain, 'square', 880, 1320, t, 0.11, 0.14);
+    this.playTone(ctx, this.sfxGain, 'square', 980, 1520, t + 0.16, 0.12, 0.16);
+    this.playTone(ctx, this.sfxGain, 'triangle', 1320, 1760, t + 0.32, 0.16, 0.18);
+  }
+
+  private playBloodThunder(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    // 雷暴砸地震撼：深沉低音撞击 + 高频电弧撕裂噪声
+    this.playTaikoHit(ctx, this.sfxGain, t, 0.55, 130, 32);
+    this.playTone(ctx, this.sfxGain, 'sawtooth', 260, 48, t, 0.36, 0.24);
+    this.playNoiseSweep(ctx, t, 0.42, 3200, 380, 0.28);
+  }
+
+  private playPerfectDodge(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    // 清脆极限闪避正向反馈
+    this.playTone(ctx, this.sfxGain, 'sine', 920, 1480, t, 0.14, 0.2);
+    this.playTone(ctx, this.sfxGain, 'triangle', 1480, 1980, t + 0.06, 0.2, 0.22);
+  }
+
+  private playTotemBreak(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    // 晶体碎裂 + 破防号角
+    this.playNoiseBurst(ctx, t, 0.2, 2200, 0.26);
+    this.playTone(ctx, this.sfxGain, 'triangle', 523.25, 783.99, t + 0.04, 0.22, 0.22);
+    this.playTone(ctx, this.sfxGain, 'sine', 1046.5, 1318.5, t + 0.14, 0.26, 0.18);
   }
 
   private playVictory(ctx: AudioContext, t: number): void {
