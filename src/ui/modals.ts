@@ -618,6 +618,16 @@ export class GameModalsView {
 
             <div class="setting-row">
               <div>
+                <div style="font-weight:800;">✨ 技能泛光特效 (Bloom)</div>
+                <div style="font-size:11px;color:var(--text-dim);">让技能高光向周围扩散，关闭可提升流畅度</div>
+              </div>
+              <button type="button" class="btn-lego ${s.bloomEnabled ? 'btn-lego-jade' : ''}" data-toggle="bloomEnabled" aria-pressed="${s.bloomEnabled}">
+                ${s.bloomEnabled ? '已开启' : '已关闭'}
+              </button>
+            </div>
+
+            <div class="setting-row">
+              <div>
                 <div style="font-weight:800;">触屏虚拟摇杆</div>
                 <div style="font-size:11px;color:var(--text-dim);">支持自动识别或强制开启调试</div>
               </div>
@@ -695,7 +705,10 @@ export class GameModalsView {
     this.settingsBackdrop.querySelectorAll<HTMLElement>('[data-quality]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.callbacks.onUiClick();
-        this.settings.quality = btn.dataset.quality as 'high' | 'low';
+        const quality = btn.dataset.quality as 'high' | 'low';
+        if (quality === this.settings.quality) return;
+        this.settings.quality = quality;
+        this.settings.bloomEnabled = quality === 'high';
         emitChange();
         this.renderSettingsModal();
       });
@@ -714,6 +727,7 @@ export class GameModalsView {
       btn.addEventListener('click', () => {
         this.callbacks.onUiClick();
         const key = btn.dataset.toggle as
+          | 'bloomEnabled'
           | 'showDamageNumbers'
           | 'screenShake'
           | 'flowDirectorEnabled'

@@ -843,6 +843,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   screenShake: true,
   cameraDistance: 1.0,
   quality: 'high',
+  bloomEnabled: true,
   showTouchControls: 'auto',
   flowDirectorEnabled: true,
   cinematicsEnabled: true,

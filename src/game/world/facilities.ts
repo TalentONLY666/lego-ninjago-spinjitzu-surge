@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { FacilityConfig, FacilityState } from '../types';
 import { FACILITIES } from '../config';
+import { BrickBatch } from './mapBuilder';
 
 const DOJO_SOUTH_GATE_X = 0;
 const DOJO_SOUTH_GATE_Z = 22;
@@ -121,6 +122,52 @@ export class FacilityManager {
     }
   }
 
+  private buildAltarBase(parent: THREE.Group, accent: THREE.ColorRepresentation): void {
+    const blocks = new BrickBatch();
+    const clips = new BrickBatch();
+    const studs = new BrickBatch();
+    const dark = '#30374b';
+    const gold = '#ffbc40';
+    // 每层用五排逐级缩短的砖收角，最外沿仍在原 2.1m 半径内。
+    for (const [tier, size] of [3.84, 3.04, 2.24, 1.44].entries()) {
+      const cell = size / 5;
+      const y = 0.17 + tier * 0.2;
+      const color = [dark, '#ab9f91', '#52576a', '#dfcaa1'][tier];
+      for (let row = -2; row <= 2; row++) {
+        const span = Math.abs(row) === 2 ? 2 : Math.abs(row) === 1 ? 4 : 5;
+        const count = span === 5 ? 3 : 2;
+        const width = span * cell / count;
+        for (let i = 0; i < count; i++) {
+          const x = (i - (count - 1) / 2) * width;
+          blocks.add(color, x, y, row * cell, width - 0.012, 0.198, cell - 0.008);
+        }
+      }
+    }
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const x = 1.21 * sx;
+        const z = 1.21 * sz;
+        blocks.add(dark, x, 0.17, z, 0.53, 0.19, 0.53);
+        clips.add(gold, x, 0.32, z, 0.53, 0.12, 0.53);
+        clips.add(dark, x, 0.52, z, 0.37, 0.28, 0.37);
+        clips.add(gold, x, 0.68, z, 0.48, 0.12, 0.48);
+        for (const s of [-1, 1]) {
+          clips.add('#9499a4', x + s * 0.19, 0.78, z, 0.1, 0.21, 0.33);
+        }
+        studs.add(accent, x, 0.84, z, 0.28, 0.2, 0.28);
+        studs.add(gold, sx * 0.51, 0.307, sz * 1.72, 0.22, 0.085, 0.22);
+        studs.add(gold, sx * 1.72, 0.307, sz * 0.21, 0.22, 0.085, 0.22);
+      }
+    }
+    studs.add(gold, 0, 0.9, 0, 1.2, 0.08, 1.2);
+    studs.add(accent, 0, 0.96, 0, 0.95, 0.05, 0.95);
+    const mat = this.trackMat(new THREE.MeshStandardMaterial({ roughness: 0.34, metalness: 0.06 }));
+    const box = this.trackGeo(new THREE.BoxGeometry());
+    blocks.mount(parent, box, mat, true);
+    clips.mount(parent, box, mat);
+    studs.mount(parent, this.trackGeo(new THREE.CylinderGeometry(0.5, 0.5, 1, 10)), mat);
+  }
+
   private buildFacilityProp(cfg: FacilityConfig, parent: THREE.Group): THREE.Object3D {
     const accentMat = this.trackMat(
       new THREE.MeshStandardMaterial({
@@ -131,6 +178,15 @@ export class FacilityManager {
         metalness: 0.35,
       }),
     );
+    if (cfg.type === 'altar_hold') {
+      this.buildAltarBase(parent, cfg.color);
+      const crystal = new THREE.Mesh(this.trackGeo(new THREE.OctahedronGeometry(0.95, 0)), accentMat);
+      crystal.position.y = 2.4;
+      crystal.castShadow = true;
+      parent.add(crystal);
+      return crystal;
+    }
+
     const stoneMat = this.trackMat(
       new THREE.MeshStandardMaterial({ color: '#a8a29e', roughness: 0.68 }),
     );
@@ -140,18 +196,6 @@ export class FacilityManager {
     const darkMat = this.trackMat(
       new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.45, metalness: 0.4 }),
     );
-
-    if (cfg.type === 'altar_hold') {
-      // 元素神坛：石台 + 悬浮旋转元素巨晶
-      const base = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.7, 2.1, 0.7, 8)), stoneMat);
-      base.position.y = 0.35;
-      base.castShadow = true;
-      const crystal = new THREE.Mesh(this.trackGeo(new THREE.OctahedronGeometry(0.95, 0)), accentMat);
-      crystal.position.y = 2.4;
-      crystal.castShadow = true;
-      parent.add(base, crystal);
-      return crystal;
-    }
 
     if (cfg.type === 'escort_cart') {
       // 陈大师面条补给车（有轮子 + 餐车厢 + 招牌大碗）
@@ -427,6 +471,9 @@ export class FacilityManager {
   }
 
   dispose(): void {
+    this.root.traverse((obj) => {
+      if (obj instanceof THREE.InstancedMesh) obj.dispose();
+    });
     this.geosToDispose.forEach((g) => g.dispose());
     this.matsToDispose.forEach((m) => m.dispose());
     this.geosToDispose.length = 0;

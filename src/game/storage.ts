@@ -191,9 +191,14 @@ export class StorageManager {
 
   /** 更新并保存系统设置 */
   public updateSettings(data: MetaSaveData, partial: Partial<GameSettings>): MetaSaveData {
+    const quality = partial.quality ?? data.settings.quality ?? DEFAULT_SETTINGS.quality;
     const merged: GameSettings = {
       ...data.settings,
       ...partial,
+      quality,
+      bloomEnabled: partial.bloomEnabled ??
+        (quality === data.settings.quality ? data.settings.bloomEnabled : undefined) ??
+        (quality === 'high'),
       sfxVolume: clamp(partial.sfxVolume ?? data.settings.sfxVolume, 0, 1),
       bgmVolume: clamp(partial.bgmVolume ?? data.settings.bgmVolume, 0, 1),
       cameraDistance: clamp(
@@ -252,6 +257,7 @@ export class StorageManager {
 
   private sanitizeSettings(raw: Record<string, unknown>): GameSettings {
     const def = DEFAULT_SETTINGS;
+    const quality = raw.quality === 'low' || raw.quality === 'high' ? raw.quality : def.quality;
     const sfxVolume =
       typeof raw.sfxVolume === 'number' && Number.isFinite(raw.sfxVolume)
         ? clamp(raw.sfxVolume, 0, 1)
@@ -272,7 +278,8 @@ export class StorageManager {
         typeof raw.showDamageNumbers === 'boolean' ? raw.showDamageNumbers : def.showDamageNumbers,
       screenShake: typeof raw.screenShake === 'boolean' ? raw.screenShake : def.screenShake,
       cameraDistance,
-      quality: raw.quality === 'low' || raw.quality === 'high' ? raw.quality : def.quality,
+      quality,
+      bloomEnabled: typeof raw.bloomEnabled === 'boolean' ? raw.bloomEnabled : quality === 'high',
       showTouchControls:
         raw.showTouchControls === 'auto' ||
         raw.showTouchControls === 'on' ||

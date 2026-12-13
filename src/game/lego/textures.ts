@@ -403,9 +403,67 @@ export function getEnemyFaceTexture(kind: EnemyKind): THREE.CanvasTexture {
   });
 }
 
-/**
- * 带乐高圆钉(Studs)纹理的街区地砖贴图
- */
+/** 一块光面拼板的中性印色。实例提供底色，边缘的暗缝和高光随整块砖缩放。 */
+export function getSmoothTileTexture(): THREE.CanvasTexture {
+  return getOrCreateTexture('smooth_tile', 256, 128, (ctx, w, h) => {
+    ctx.fillStyle = '#777777';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#bcbcbc';
+    roundRectPath(ctx, 1.5, 1.5, w - 3, h - 3, 5);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    roundRectPath(ctx, 2, 2, w - 5, h - 5, 4);
+    ctx.fill();
+    ctx.fillStyle = '#f3f3f3';
+    roundRectPath(ctx, 3.5, 3.5, w - 7, h - 7, 3);
+    ctx.fill();
+  });
+}
+
+/** 路牌上的樱花、北向箭头和神坛晶石，避免依赖本机字体。 */
+export function getAltarSignTexture(): THREE.CanvasTexture {
+  return getOrCreateTexture('altar_sign', 512, 192, (ctx, w, h) => {
+    ctx.fillStyle = '#192b3d';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#ffc45a';
+    ctx.lineWidth = 7;
+    roundRectPath(ctx, 10, 10, w - 20, h - 20, 20);
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(105, 96);
+    ctx.fillStyle = '#ffaabb';
+    for (let i = 0; i < 5; i++) {
+      ctx.beginPath();
+      ctx.ellipse(0, -33, 19, 29, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.rotate(Math.PI * 2 / 5);
+    }
+    ctx.restore();
+    ctx.fillStyle = '#ffce61';
+    ctx.beginPath();
+    ctx.arc(105, 96, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(196, 96);
+    ctx.lineTo(256, 40);
+    ctx.lineTo(316, 96);
+    ctx.moveTo(256, 48);
+    ctx.lineTo(256, 154);
+    ctx.lineWidth = 20;
+    ctx.stroke();
+    ctx.translate(405, 96);
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = side < 0 ? '#fff9d9' : '#62dfec';
+      ctx.beginPath();
+      ctx.moveTo(0, -64);
+      ctx.lineTo(side * 44, 0);
+      ctx.lineTo(0, 64);
+      ctx.fill();
+    }
+  });
+}
+
+/** 远处街区沿用带圆钉的底板。 */
 export function getLegoStudGroundTexture(
   key: string,
   baseHex: string,

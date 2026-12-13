@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   BOSSES,
   CINEMATIC_SLOT_META,
@@ -13,10 +17,7 @@ import {
 } from './config';
 import { SoundEngine } from './audio/soundEngine';
 import { CinematicDirector } from './cinematic/CinematicDirector';
-import {
-  DevStudioController,
-  captureCanvas1080p,
-} from './cinematic/DevStudioController';
+import { DevStudioController } from './cinematic/DevStudioController';
 import { CombatSystem } from './combat/skills';
 import { SupportSystem } from './combat/supports';
 import { EnemyManager } from './enemies/enemyManager';
@@ -31,7 +32,7 @@ import {
   type LegoCharacterRig,
   type LegoEnemyRig,
 } from './lego/minifig';
-import { LegoFxSystem } from './lego/particles';
+import { disposeVfxTextures, LegoFxSystem } from './lego/particles';
 import { disposeLegoTextures } from './lego/textures';
 import { StorageManager } from './storage';
 import type {
@@ -72,6 +73,16 @@ import { UIManager } from '../ui/UIManager';
 
 const BASE_CAMERA_DISTANCE = 27;
 const MAX_PICKUPS_ON_GROUND = 220;
+const ELEMENT_COLORS: Record<ElementType, string> = {
+  fire: '#ff6b35',
+  lightning: '#60a5fa',
+  ice: '#38bdf8',
+  earth: '#f59e0b',
+  energy: '#4ade80',
+  wind: '#34d399',
+  water: '#22d3ee',
+  gold: '#facc15',
+};
 
 const ENEMY_BRICK_COLORS: Record<EnemyKind, string> = {
   skeleton: '#e2e8f0',
@@ -97,6 +108,9 @@ export class GameEngine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
+  private composer: EffectComposer | null = null;
+  private nextHitSparkTime = 0;
+  private spinTrailTime = 0;
 
   private readonly world: LegoWorld;
   private readonly facilityManager: FacilityManager;
@@ -310,7 +324,13 @@ export class GameEngine {
     // 6. 构建跨模块战斗回调契约
     this.combatCallbacks = {
       onDamageNumber: (evt) => this.handleDamageNumber(evt),
-      onHitEnemy: () => {},
+      onHitEnemy: (enemy, _damage, element, isCrit) => {
+        if (this.elapsedSec < this.nextHitSparkTime) return;
+        this.nextHitSparkTime = this.elapsedSec + 0.035;
+        const y = (enemy.visualY ?? 0) + (enemy.isBoss ? 1.45 : 0.9);
+        this.fxSystem.spawnSparkBurst(enemy.x, y, enemy.z, ELEMENT_COLORS[element], isCrit ? 12 : 6, 5, 13);
+        if (isCrit) this.fxSystem.spawnSparkBurst(enemy.x, y, enemy.z, '#fff7cf', 5, 7, 16);
+      },
       onKillEnemy: (enemy) => this.handleKillEnemy(enemy),
       onSynergyTriggered: (_id, _dmg, _x, _z) => this.handleSynergyTriggered(_id),
       onSpawnFx: (fxType, params) => this.dispatchSpawnFx(fxType, params),
@@ -643,6 +663,17 @@ export class GameEngine {
     this.soundEngine.applySettings(settings);
     this.cinematicDirector.setSfxVolume(settings.sfxVolume);
     this.world.setQuality(settings.quality);
+    if (settings.bloomEnabled && !this.composer) {
+      const composer = new EffectComposer(this.renderer);
+      composer.addPass(new RenderPass(this.scene, this.camera));
+      const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+      composer.addPass(new UnrealBloomPass(size, 0.42, 0.36, 0.82));
+      composer.addPass(new OutputPass());
+      this.composer = composer;
+    } else if (!settings.bloomEnabled) {
+      this.disposeComposer();
+    }
+    this.fxSystem.setPixelRatio(this.renderer.getPixelRatio());
     this.inputManager.setTouchMode(settings.showTouchControls);
     this.flowDirector.setEnabled(settings.flowDirectorEnabled);
   }
@@ -924,13 +955,20 @@ export class GameEngine {
 
   private devCaptureBattleScreenshot(): void {
     if (!this.devModeEnabled) return;
-    const ok = captureCanvas1080p(
-      this.renderer,
-      this.scene,
-      this.camera,
-      this.container,
-      `battle_${this.ninjaId}_${Math.floor(this.elapsedSec)}s.png`,
-    );
+    let ok = false;
+    try {
+      this.resizeView(1920, 1080, 1);
+      this.renderFrame(0);
+      const link = document.createElement('a');
+      link.download = `battle_${this.ninjaId}_${Math.floor(this.elapsedSec)}s.png`;
+      link.href = this.renderer.domElement.toDataURL('image/png');
+      link.click();
+      ok = true;
+    } catch {
+      ok = false;
+    } finally {
+      this.handleResize();
+    }
     if (this.phase === 'playing') {
       this.showBanner(
         ok ? '📸 已导出 1920×1080 纯净战局截图' : '❌ 战局截图失败',
@@ -951,7 +989,7 @@ export class GameEngine {
     const dt = Math.min(Math.max(rawDt, 0), 0.05);
 
     this.tick(dt);
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame(dt);
 
     this.rafId = requestAnimationFrame(this.loop);
   };
@@ -1330,6 +1368,33 @@ export class GameEngine {
     }
     const cfg = NINJAS[this.ninjaId];
     const speed = Math.hypot(this.player.vx, this.player.vz);
+    const { x, z } = this.player;
+    if (dt > 0 && this.player.spinjitzuActiveTimer > 0) {
+      const prev = Math.floor(this.spinTrailTime * 60);
+      this.spinTrailTime += dt;
+      // 固定频率采样两条绕锥面上升的螺旋，避免高刷新率下重复发射。
+      for (let step = prev + 1; step <= this.spinTrailTime * 60; step++) {
+        for (let arm = 0; arm < 2; arm++) {
+          const phase = ((step + arm * 14) % 28) / 28;
+          const angle = step * 0.34 + arm * Math.PI;
+          const r = 0.48 + phase * 1.18;
+          this.fxSystem.spawnTrailSpark(x + r * Math.cos(angle), 0.32 + phase * 2,
+            z + r * Math.sin(angle), arm ? cfg.accentColor : '#fff7d6', 17, 0.26);
+        }
+      }
+    } else {
+      this.spinTrailTime = 0;
+    }
+    if (dt > 0 && this.player.isDashing) {
+      const prev = this.playerRig.group.position;
+      const steps = Math.min(8, Math.ceil(Math.hypot(x - prev.x, z - prev.z) / 0.22));
+      for (let i = 0; i < steps; i++) {
+        const px = prev.x + (x - prev.x) * i / steps;
+        const pz = prev.z + (z - prev.z) * i / steps;
+        this.fxSystem.spawnTrailSpark(px, 0.78, pz, cfg.accentColor, 25, 0.27);
+        this.fxSystem.spawnTrailSpark(px, 0.48, pz, '#e0faff', 13, 0.17);
+      }
+    }
     this.playerRig.group.position.set(this.player.x, 0, this.player.z);
     this.playerRig.setFlash(
       this.playerHitFlashTimer > 0 ||
@@ -1347,17 +1412,6 @@ export class GameEngine {
 
   private syncEnemyRigs(dt: number): void {
     const aliveIds = new Set<number>();
-
-    const elementColors: Record<ElementType, string> = {
-      fire: '#ff6b35',
-      lightning: '#60a5fa',
-      ice: '#38bdf8',
-      earth: '#f59e0b',
-      energy: '#4ade80',
-      wind: '#34d399',
-      water: '#22d3ee',
-      gold: '#facc15',
-    };
 
     for (const e of this.enemyManager.enemies) {
       if (e.hp <= 0) continue;
@@ -1384,7 +1438,7 @@ export class GameEngine {
         stealthAlpha: e.stealthAlpha,
         transformStage: e.transformStage,
         isTransforming,
-        elementColor: e.elementTag ? elementColors[e.elementTag] : undefined,
+        elementColor: e.elementTag ? ELEMENT_COLORS[e.elementTag] : undefined,
       });
     }
 
@@ -1445,6 +1499,7 @@ export class GameEngine {
       z: number,
       color: string,
       scale: number,
+      golden = false,
     ): void => {
       activeKeys.add(key);
       let mesh = this.activeProjMeshes.get(key);
@@ -1460,6 +1515,20 @@ export class GameEngine {
         mesh.visible = true;
         this.projRoot.add(mesh);
         this.activeProjMeshes.set(key, mesh);
+      } else if (dt > 0) {
+        const dx = x - mesh.position.x;
+        const dz = z - mesh.position.z;
+        const distance = Math.hypot(dx, dz);
+        // 敌方弹幕按索引复用，跳到另一枚弹体时不能跨场景连线。
+        if (distance > 0 && distance < 3) {
+          const samples = Math.min(5, Math.ceil(distance / (golden ? 0.26 : 0.48)));
+          for (let i = 0; i < samples; i++) {
+            const px = mesh.position.x + dx * i / samples;
+            const pz = mesh.position.z + dz * i / samples;
+            this.fxSystem.spawnTrailSpark(px, y, pz, color, golden ? 21 : 14, golden ? 0.28 : 0.17);
+            if (golden) this.fxSystem.spawnTrailSpark(px, y + 0.06, pz, '#fff1a1', 12, 0.2);
+          }
+        }
       }
       mesh.position.set(x, y, z);
       mesh.scale.setScalar(scale);
@@ -1476,6 +1545,7 @@ export class GameEngine {
         p.z,
         p.color,
         p.isGolden ? 1.35 : 1.0,
+        p.isGolden,
       );
     }
 
@@ -1689,6 +1759,8 @@ export class GameEngine {
   }
 
   private handlePerfectDodge(): void {
+    this.fxSystem.spawnSparkBurst(this.player.x, 0.85, this.player.z, '#42dcff', 30, 9, 19, -2);
+    this.fxSystem.spawnSparkBurst(this.player.x, 0.95, this.player.z, '#fffbdc', 16, 6, 23, 2);
     this.soundEngine.playSfx('perfect_dodge');
     this.uiManager.triggerPerfectDodgeFeedback();
     this.combatSystem.addCharge(this.player, 25);
@@ -2213,6 +2285,9 @@ export class GameEngine {
   // ============================================================
 
   private clearRunEntities(): void {
+    this.nextHitSparkTime = 0;
+    this.spinTrailTime = 0;
+    this.fxSystem.clearEffects();
     if (this.playerRig) {
       this.scene.remove(this.playerRig.group);
       this.playerRig = null;
@@ -2248,11 +2323,32 @@ export class GameEngine {
   private readonly handleResize = (): void => {
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
+    this.resizeView(w, h, Math.min(window.devicePixelRatio || 1, 2));
+  };
+
+  private resizeView(w: number, h: number, pixelRatio: number): void {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.setSize(w, h);
-  };
+    if (pixelRatio !== this.renderer.getPixelRatio()) {
+      this.renderer.setPixelRatio(pixelRatio);
+      this.composer?.setPixelRatio(pixelRatio);
+    }
+    this.renderer.setSize(w, h, false);
+    this.composer?.setSize(w, h);
+    this.fxSystem.setPixelRatio(pixelRatio);
+  }
+
+  private renderFrame(dt: number): void {
+    if (this.composer) this.composer.render(dt);
+    else this.renderer.render(this.scene, this.camera);
+  }
+
+  private disposeComposer(): void {
+    if (!this.composer) return;
+    for (const pass of this.composer.passes) pass.dispose();
+    this.composer.dispose();
+    this.composer = null;
+  }
 
   dispose(): void {
     if (this.disposed) return;
@@ -2277,6 +2373,7 @@ export class GameEngine {
     this.projMatCache.clear();
     this.scene.remove(this.projRoot);
 
+    this.disposeComposer();
     this.fxSystem.dispose();
     this.facilityManager.dispose();
     this.world.dispose();
@@ -2284,6 +2381,7 @@ export class GameEngine {
     this.inputManager.dispose();
     this.uiManager.dispose();
     disposeMinifigCaches();
+    disposeVfxTextures();
     disposeLegoTextures();
 
     this.renderer.dispose();

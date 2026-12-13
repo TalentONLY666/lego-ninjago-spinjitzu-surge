@@ -529,6 +529,7 @@ export interface GameSettings {
   screenShake: boolean;
   cameraDistance: number;
   quality: 'high' | 'low';
+  bloomEnabled: boolean;
   showTouchControls: 'auto' | 'on' | 'off';
   flowDirectorEnabled: boolean;
   cinematicsEnabled: boolean;

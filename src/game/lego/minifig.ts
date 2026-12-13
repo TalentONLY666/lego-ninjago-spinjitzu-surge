@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { EnemyKind, NinjaId, SupportId } from '../types';
 import { NINJAS } from '../config';
+import { getVfxStreakTexture } from './particles';
 import {
   getEnemyFaceTexture,
   getNinjaFaceTexture,
@@ -373,6 +374,8 @@ export function createLegoNinjaMesh(ninjaId: NinjaId): LegoCharacterRig {
   const spinAccentColor = new THREE.Color(cfg.accentColor);
 
   const coneMatOuter = new THREE.MeshBasicMaterial({
+    map: getVfxStreakTexture(),
+    blending: THREE.AdditiveBlending,
     color: spinBaseColor,
     transparent: true,
     opacity: 0.42,
@@ -380,6 +383,8 @@ export function createLegoNinjaMesh(ninjaId: NinjaId): LegoCharacterRig {
     depthWrite: false,
   });
   const coneMatInner = new THREE.MeshBasicMaterial({
+    map: getVfxStreakTexture(),
+    blending: THREE.AdditiveBlending,
     color: spinAccentColor,
     transparent: true,
     opacity: 0.62,
@@ -387,6 +392,8 @@ export function createLegoNinjaMesh(ninjaId: NinjaId): LegoCharacterRig {
     depthWrite: false,
   });
   const ringMat = new THREE.MeshBasicMaterial({
+    map: getVfxStreakTexture(),
+    blending: THREE.AdditiveBlending,
     color: spinAccentColor,
     transparent: true,
     opacity: 0.8,
