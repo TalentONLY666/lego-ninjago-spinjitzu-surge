@@ -96,6 +96,8 @@ export type UpgradeTalentId = 'hp' | 'attack' | 'magnet' | 'speed' | 'revive';
 /** 游戏核心状态机阶段 */
 export type GamePhase =
   | 'menu'
+  | 'cinematic'
+  | 'dev_studio'
   | 'playing'
   | 'paused'
   | 'levelup'
@@ -103,6 +105,99 @@ export type GamePhase =
   | 'map'
   | 'victory'
   | 'gameover';
+
+/** 阶段 Boss 种类 */
+export type BossKind = 'boss_samukai' | 'boss_pythor' | 'boss_garmadon';
+
+/** 过场动画大类 */
+export type CinematicKind = 'intro' | 'boss_intro' | 'victory';
+
+/** 13 个专属过场视频/场景槽位 */
+export type CinematicSlotId =
+  | 'intro_kai'
+  | 'intro_jay'
+  | 'intro_zane'
+  | 'intro_cole'
+  | 'intro_lloyd'
+  | 'boss_samukai'
+  | 'boss_pythor'
+  | 'boss_garmadon'
+  | 'victory_kai'
+  | 'victory_jay'
+  | 'victory_zane'
+  | 'victory_cole'
+  | 'victory_lloyd';
+
+export interface CinematicRequest {
+  kind: CinematicKind;
+  slotId: CinematicSlotId;
+  ninjaId?: NinjaId;
+  bossKind?: BossKind;
+  focusX: number;
+  focusZ: number;
+  focusFacing: number;
+  title: string;
+  subtitle: string;
+  accentColor: string;
+  badge: string;
+}
+
+/** 摄影棚姿势枚举 */
+export type DevStudioPose =
+  | 'idle'
+  | 'run'
+  | 'dash'
+  | 'spinjitzu'
+  | 'victory'
+  | 'boss_roar';
+
+export type DevStudioKeyframe = 'start' | 'end' | 'custom';
+
+export interface DevStudioCameraPreset {
+  yaw: number;
+  pitch: number;
+  distance: number;
+  heightOffset: number;
+  lateralOffset: number;
+  actorFacing: number;
+  pose: DevStudioPose;
+}
+
+export interface CinematicSlotMeta {
+  slotId: CinematicSlotId;
+  kind: CinematicKind;
+  label: string;
+  badge: string;
+  title: string;
+  subtitle: string;
+  accentColor: string;
+  ninjaId?: NinjaId;
+  bossKind?: BossKind;
+  defaultZoneId: string;
+  defaultPos: { x: number; z: number };
+  fallbackFile?: string;
+  startPreset: DevStudioCameraPreset;
+  endPreset: DevStudioCameraPreset;
+}
+
+export type CinematicVideoSourceKind = 'local_override' | 'slot_file' | 'fallback_file' | '3d_realtime';
+
+export interface DevStudioState {
+  slotId: CinematicSlotId;
+  zoneId: string;
+  pose: DevStudioPose;
+  frozen: boolean;
+  keyframe: DevStudioKeyframe;
+  yaw: number;
+  pitch: number;
+  distance: number;
+  heightOffset: number;
+  lateralOffset: number;
+  videoSourceKind: CinematicVideoSourceKind;
+  videoFileName: string | null;
+  expectedFileName: string;
+  statusMessage: string;
+}
 
 // ------------------------------------------------------------
 // 静态配置表结构
@@ -397,6 +492,7 @@ export interface GameSettings {
   quality: 'high' | 'low';
   showTouchControls: 'auto' | 'on' | 'off';
   flowDirectorEnabled: boolean;
+  cinematicsEnabled: boolean;
 }
 
 export interface ModeRecord {
@@ -457,6 +553,7 @@ export interface RunSummary {
   goblinsKilled: number;
   defeatedBy?: string;
   flowDirectorEnabled: boolean;
+  devModeRun?: boolean;
   skills: SkillSlotState[];
   synergies: SynergyStat[];
   support: SupportId | null;

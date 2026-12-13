@@ -1,5 +1,7 @@
 import type {
   BossConfig,
+  CinematicSlotId,
+  CinematicSlotMeta,
   CustomDifficultyConfig,
   DifficultyId,
   EnemyKind,
@@ -840,6 +842,220 @@ export const DEFAULT_SETTINGS: GameSettings = {
   quality: 'high',
   showTouchControls: 'auto',
   flowDirectorEnabled: true,
+  cinematicsEnabled: true,
+};
+
+// ============================================================
+// 13 个过场动画槽位元配置与摄影棚默认首尾帧机位
+// ============================================================
+
+export const CINEMATIC_SLOT_ORDER: CinematicSlotId[] = [
+  'intro_kai',
+  'intro_jay',
+  'intro_zane',
+  'intro_cole',
+  'intro_lloyd',
+  'boss_samukai',
+  'boss_pythor',
+  'boss_garmadon',
+  'victory_kai',
+  'victory_jay',
+  'victory_zane',
+  'victory_cole',
+  'victory_lloyd',
+];
+
+export const ZONE_STUDIO_SPOTS: Record<string, { x: number; z: number }> = {
+  dojo_plaza: { x: 0, z: 14 },
+  sakura_alley: { x: 0, z: -43 },
+  forge_quarter: { x: -45, z: 2 },
+  bell_courtyard: { x: 45, z: 2 },
+  noodle_market: { x: -38, z: 50 },
+  ninjago_harbor: { x: 42, z: 46 },
+};
+
+function makeNinjaIntroMeta(
+  ninjaId: NinjaId,
+  zoneId: string,
+  yawOffset = 0,
+): CinematicSlotMeta {
+  const cfg = NINJAS[ninjaId];
+  const spot = ZONE_STUDIO_SPOTS[zoneId] ?? ZONE_STUDIO_SPOTS.dojo_plaza;
+  return {
+    slotId: `intro_${ninjaId}` as CinematicSlotId,
+    kind: 'intro',
+    label: `${cfg.name.split(' ')[0]} · 出场`,
+    badge: '英雄登场 · SPINJITZU',
+    title: cfg.name,
+    subtitle: `${cfg.title} · ${cfg.spinjitzuName}`,
+    accentColor: cfg.accentColor,
+    ninjaId,
+    defaultZoneId: zoneId,
+    defaultPos: { ...spot },
+    fallbackFile: 'intro_default',
+    startPreset: {
+      yaw: 0.52 + yawOffset,
+      pitch: 0.14,
+      distance: 9.2,
+      heightOffset: 1.05,
+      lateralOffset: -0.6,
+      actorFacing: 0.18,
+      pose: 'spinjitzu',
+    },
+    endPreset: {
+      yaw: -0.22 + yawOffset,
+      pitch: 0.18,
+      distance: 4.9,
+      heightOffset: 1.15,
+      lateralOffset: 0.35,
+      actorFacing: 0,
+      pose: 'dash',
+    },
+  };
+}
+
+function makeNinjaVictoryMeta(
+  ninjaId: NinjaId,
+  zoneId: string,
+): CinematicSlotMeta {
+  const cfg = NINJAS[ninjaId];
+  const spot = ZONE_STUDIO_SPOTS[zoneId] ?? ZONE_STUDIO_SPOTS.dojo_plaza;
+  return {
+    slotId: `victory_${ninjaId}` as CinematicSlotId,
+    kind: 'victory',
+    label: `${cfg.name.split(' ')[0]} · 胜利`,
+    badge: '决战凯旋 · VICTORY',
+    title: `${cfg.name} 守护幻影忍者城！`,
+    subtitle: `${cfg.title} · 旋风电涌终极胜利`,
+    accentColor: '#fbbf24',
+    ninjaId,
+    defaultZoneId: zoneId,
+    defaultPos: { ...spot },
+    fallbackFile: 'victory_default',
+    startPreset: {
+      yaw: -0.65,
+      pitch: 0.16,
+      distance: 5.4,
+      heightOffset: 1.1,
+      lateralOffset: 0.4,
+      actorFacing: 0.1,
+      pose: 'victory',
+    },
+    endPreset: {
+      yaw: 0.15,
+      pitch: 0.24,
+      distance: 7.4,
+      heightOffset: 1.45,
+      lateralOffset: 0,
+      actorFacing: 0,
+      pose: 'victory',
+    },
+  };
+}
+
+export const CINEMATIC_SLOT_META: Record<CinematicSlotId, CinematicSlotMeta> = {
+  intro_kai: makeNinjaIntroMeta('kai', 'forge_quarter', 0),
+  intro_jay: makeNinjaIntroMeta('jay', 'noodle_market', 0.12),
+  intro_zane: makeNinjaIntroMeta('zane', 'ninjago_harbor', -0.15),
+  intro_cole: makeNinjaIntroMeta('cole', 'bell_courtyard', 0.1),
+  intro_lloyd: makeNinjaIntroMeta('lloyd', 'dojo_plaza', 0),
+
+  boss_samukai: {
+    slotId: 'boss_samukai',
+    kind: 'boss_intro',
+    label: '萨穆凯 · Boss登场',
+    badge: '警告 · 阶段霸主降临',
+    title: BOSSES.boss_samukai.name,
+    subtitle: `${BOSSES.boss_samukai.title} · ${BOSSES.boss_samukai.skillsDesc}`,
+    accentColor: '#ef4444',
+    bossKind: 'boss_samukai',
+    defaultZoneId: 'forge_quarter',
+    defaultPos: { ...ZONE_STUDIO_SPOTS.forge_quarter },
+    startPreset: {
+      yaw: 0.65,
+      pitch: 0.08,
+      distance: 8.6,
+      heightOffset: 1.25,
+      lateralOffset: 0.4,
+      actorFacing: 0.2,
+      pose: 'boss_roar',
+    },
+    endPreset: {
+      yaw: -0.18,
+      pitch: 0.05,
+      distance: 5.4,
+      heightOffset: 1.6,
+      lateralOffset: 0,
+      actorFacing: 0,
+      pose: 'boss_roar',
+    },
+  },
+  boss_pythor: {
+    slotId: 'boss_pythor',
+    kind: 'boss_intro',
+    label: '派梭 · Boss登场',
+    badge: '警告 · 蛇怪统帅突袭',
+    title: BOSSES.boss_pythor.name,
+    subtitle: `${BOSSES.boss_pythor.title} · ${BOSSES.boss_pythor.skillsDesc}`,
+    accentColor: '#a855f7',
+    bossKind: 'boss_pythor',
+    defaultZoneId: 'sakura_alley',
+    defaultPos: { ...ZONE_STUDIO_SPOTS.sakura_alley },
+    startPreset: {
+      yaw: -0.7,
+      pitch: 0.1,
+      distance: 8.8,
+      heightOffset: 1.35,
+      lateralOffset: -0.5,
+      actorFacing: -0.25,
+      pose: 'boss_roar',
+    },
+    endPreset: {
+      yaw: 0.12,
+      pitch: 0.06,
+      distance: 5.5,
+      heightOffset: 1.65,
+      lateralOffset: 0,
+      actorFacing: 0,
+      pose: 'boss_roar',
+    },
+  },
+  boss_garmadon: {
+    slotId: 'boss_garmadon',
+    kind: 'boss_intro',
+    label: '加满都 · 终极Boss',
+    badge: '终极决战 · 暗影四臂降临',
+    title: BOSSES.boss_garmadon.name,
+    subtitle: `${BOSSES.boss_garmadon.title} · ${BOSSES.boss_garmadon.skillsDesc}`,
+    accentColor: '#c084fc',
+    bossKind: 'boss_garmadon',
+    defaultZoneId: 'dojo_plaza',
+    defaultPos: { ...ZONE_STUDIO_SPOTS.dojo_plaza },
+    startPreset: {
+      yaw: 0.45,
+      pitch: 0.04,
+      distance: 9.8,
+      heightOffset: 1.45,
+      lateralOffset: 0,
+      actorFacing: 0.1,
+      pose: 'boss_roar',
+    },
+    endPreset: {
+      yaw: 0.02,
+      pitch: 0.03,
+      distance: 5.9,
+      heightOffset: 1.85,
+      lateralOffset: 0,
+      actorFacing: 0,
+      pose: 'boss_roar',
+    },
+  },
+
+  victory_kai: makeNinjaVictoryMeta('kai', 'dojo_plaza'),
+  victory_jay: makeNinjaVictoryMeta('jay', 'dojo_plaza'),
+  victory_zane: makeNinjaVictoryMeta('zane', 'ninjago_harbor'),
+  victory_cole: makeNinjaVictoryMeta('cole', 'bell_courtyard'),
+  victory_lloyd: makeNinjaVictoryMeta('lloyd', 'sakura_alley'),
 };
 
 export const DEFAULT_SAVE_DATA: MetaSaveData = {

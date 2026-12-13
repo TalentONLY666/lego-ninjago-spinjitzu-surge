@@ -4,8 +4,13 @@
 
 import type * as THREE from 'three';
 import type {
+  BossKind,
+  CinematicSlotId,
   CustomDifficultyConfig,
   DamageNumberEvent,
+  DevStudioKeyframe,
+  DevStudioPose,
+  DevStudioState,
   DifficultyId,
   GameMode,
   GamePhase,
@@ -17,6 +22,8 @@ import type {
   PlayerState,
   UpgradeTalentId,
 } from '../game/types';
+import { CinematicOverlay } from './cinematicOverlay';
+import { DevStudioView } from './devStudioView';
 import { GameHudView } from './hud';
 import { ManualModal } from './manual';
 import { MainMenuView } from './menus';
@@ -41,6 +48,27 @@ export interface UICallbacks {
   onZoomReset(): void;
   onUpgradeTalent(id: UpgradeTalentId): void;
   onRefundTalents(): void;
+  // 摄影棚与局内开发者调试回调
+  onEnterDevStudio(): void;
+  onToggleDevMode(): void;
+  onExitDevStudio(): void;
+  onStudioSelectSlot(slotId: CinematicSlotId): void;
+  onStudioSelectZone(zoneId: string): void;
+  onStudioSelectPose(pose: DevStudioPose): void;
+  onStudioToggleFrozen(): void;
+  onStudioApplyKeyframe(kf: Exclude<DevStudioKeyframe, 'custom'>): void;
+  onStudioResetCamera(): void;
+  onStudioCaptureCurrent(): void;
+  onStudioCapturePair(): void;
+  onStudioPreview3D(): void;
+  onStudioPreviewBest(): void;
+  onStudioBindLocalVideo(slotId: CinematicSlotId, file: File): void;
+  onStudioClearLocalVideo(slotId: CinematicSlotId): void;
+  onDevSpawnBoss(bossKind: BossKind): void;
+  onDevTriggerVictory(): void;
+  onDevToggleGodMode(): void;
+  onDevLevelUp(): void;
+  onDevCaptureBattle1080p(): void;
   onPlayUiSfx?: () => void;
 }
 
@@ -53,6 +81,8 @@ export class UIManager {
   private readonly modals: GameModalsView;
   private readonly tacticalMap: TacticalMapModal;
   private readonly manual: ManualModal;
+  private readonly cinematicOverlay: CinematicOverlay;
+  private readonly devStudioView: DevStudioView;
 
   private showDamageNumbers = true;
 
@@ -77,6 +107,8 @@ export class UIManager {
       onRefundTalents: () => this.callbacks.onRefundTalents(),
       onOpenManual: () => this.openManual(0),
       onOpenSettings: () => this.openSettings(),
+      onEnterDevStudio: () => this.callbacks.onEnterDevStudio(),
+      onToggleDevMode: () => this.callbacks.onToggleDevMode(),
       onUiClick: playUi,
     });
 
@@ -113,20 +145,69 @@ export class UIManager {
       onUiClick: playUi,
     });
 
+    this.cinematicOverlay = new CinematicOverlay(this.root);
+
+    this.devStudioView = new DevStudioView(this.root, {
+      onExitStudio: () => this.callbacks.onExitDevStudio(),
+      onSelectSlot: (slotId) => this.callbacks.onStudioSelectSlot(slotId),
+      onSelectZone: (zoneId) => this.callbacks.onStudioSelectZone(zoneId),
+      onSelectPose: (pose) => this.callbacks.onStudioSelectPose(pose),
+      onToggleFrozen: () => this.callbacks.onStudioToggleFrozen(),
+      onApplyKeyframe: (kf) => this.callbacks.onStudioApplyKeyframe(kf),
+      onResetCamera: () => this.callbacks.onStudioResetCamera(),
+      onCaptureCurrent: () => this.callbacks.onStudioCaptureCurrent(),
+      onCapturePair: () => this.callbacks.onStudioCapturePair(),
+      onPreview3D: () => this.callbacks.onStudioPreview3D(),
+      onPreviewBest: () => this.callbacks.onStudioPreviewBest(),
+      onBindLocalVideo: (slotId, file) => this.callbacks.onStudioBindLocalVideo(slotId, file),
+      onClearLocalVideo: (slotId) => this.callbacks.onStudioClearLocalVideo(slotId),
+      onDevSpawnBoss: (bossKind) => this.callbacks.onDevSpawnBoss(bossKind),
+      onDevTriggerVictory: () => this.callbacks.onDevTriggerVictory(),
+      onDevToggleGodMode: () => this.callbacks.onDevToggleGodMode(),
+      onDevLevelUp: () => this.callbacks.onDevLevelUp(),
+      onDevCaptureBattle1080p: () => this.callbacks.onDevCaptureBattle1080p(),
+      onUiClick: playUi,
+    });
+
     this.showScreen('menu');
+  }
+
+  public getCinematicOverlay(): CinematicOverlay {
+    return this.cinematicOverlay;
+  }
+
+  public setDevModeEnabled(enabled: boolean): void {
+    this.mainMenu.setDevModeEnabled(enabled);
+    this.devStudioView.setDevModeEnabled(enabled);
+  }
+
+  public setDevGodMode(enabled: boolean): void {
+    this.devStudioView.setGodMode(enabled);
+  }
+
+  public updateDevStudioState(state: DevStudioState): void {
+    this.devStudioView.updateStudioState(state);
   }
 
   /** 切换当前核心界面阶段 */
   public showScreen(phase: GamePhase): void {
     const isMenu = phase === 'menu';
+    const hideHud = isMenu || phase === 'cinematic' || phase === 'dev_studio';
     this.mainMenu.setVisible(isMenu);
-    this.hud.setVisible(!isMenu);
+    this.hud.setVisible(!hideHud);
     this.tacticalMap.setVisible(phase === 'map');
+    this.devStudioView.setPhase(phase);
 
-    if (isMenu || phase === 'playing' || phase === 'map') {
+    if (
+      isMenu ||
+      phase === 'playing' ||
+      phase === 'map' ||
+      phase === 'cinematic' ||
+      phase === 'dev_studio'
+    ) {
       this.modals.hidePhaseModal();
     }
-    if (isMenu) {
+    if (hideHud) {
       this.hud.clearDamageNumbers();
     }
   }
@@ -223,6 +304,8 @@ export class UIManager {
   }
 
   public dispose(): void {
+    this.cinematicOverlay.dispose();
+    this.devStudioView.dispose();
     this.mainMenu.dispose();
     this.hud.dispose();
     this.modals.dispose();

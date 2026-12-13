@@ -29,6 +29,8 @@ export interface MainMenuCallbacks {
   onRefundTalents: () => void;
   onOpenManual: () => void;
   onOpenSettings: () => void;
+  onEnterDevStudio: () => void;
+  onToggleDevMode: () => void;
   onUiClick: () => void;
 }
 
@@ -47,6 +49,9 @@ export class MainMenuView {
   private selectedMode: GameMode = 'boss_10m';
   private selectedDifficulty: DifficultyId = 'standard';
   private selectedNinja: NinjaId = 'kai';
+  private devModeEnabled = false;
+  private brandTapCount = 0;
+  private lastBrandTapMs = 0;
 
   constructor(parent: HTMLElement, initialSave: MetaSaveData, callbacks: MainMenuCallbacks) {
     this.saveData = initialSave;
@@ -65,6 +70,12 @@ export class MainMenuView {
 
   public setSaveData(save: MetaSaveData): void {
     this.saveData = save;
+    this.render();
+  }
+
+  public setDevModeEnabled(enabled: boolean): void {
+    if (this.devModeEnabled === enabled) return;
+    this.devModeEnabled = enabled;
     this.render();
   }
 
@@ -93,6 +104,11 @@ export class MainMenuView {
             <span class="stud-coin-icon"></span>
             <span>${this.saveData.studs.toLocaleString()} Studs</span>
           </div>
+          ${
+            this.devModeEnabled
+              ? '<button type="button" class="btn-lego btn-lego-primary" data-action="dev-studio" title="F9 可随时开启/关闭开发者模式">🎬 开发者摄影棚</button>'
+              : ''
+          }
           <button type="button" class="btn-lego" data-action="manual">📖 操作与机制手册</button>
           <button type="button" class="btn-lego" data-action="settings">⚙ 系统设置</button>
         </div>
@@ -348,6 +364,25 @@ export class MainMenuView {
     this.root.querySelector('[data-action="settings"]')?.addEventListener('click', () => {
       this.callbacks.onUiClick();
       this.callbacks.onOpenSettings();
+    });
+
+    this.root.querySelector('[data-action="dev-studio"]')?.addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      this.callbacks.onEnterDevStudio();
+    });
+
+    // 公网隐藏入口：1.8 秒内连续点击左上角游戏徽标 5 次可切换开发者模式
+    this.root.querySelector('.menu-brand')?.addEventListener('click', () => {
+      const now = Date.now();
+      if (now - this.lastBrandTapMs > 1800) {
+        this.brandTapCount = 0;
+      }
+      this.lastBrandTapMs = now;
+      this.brandTapCount += 1;
+      if (this.brandTapCount >= 5) {
+        this.brandTapCount = 0;
+        this.callbacks.onToggleDevMode();
+      }
     });
 
     this.root.querySelector('[data-action="start"]')?.addEventListener('click', () => {

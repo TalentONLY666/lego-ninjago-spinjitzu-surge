@@ -455,6 +455,11 @@ export class GameModalsView {
           <span style="font-size:12px;color:var(--text-dim);">${ninja.name}</span>
         </div>
         <div class="modal-body modal-scrollable">
+          ${
+            sum?.devModeRun
+              ? `<div class="dev-run-badge">🛠️ 开发者调试局 · 本局已隔离保护，未计入 Studs 与历史战绩</div>`
+              : ''
+          }
           <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px;">
             <div class="build-block" style="text-align:center;">
               <div style="font-size:11px;color:var(--text-dim);">作战时长</div>
@@ -646,6 +651,16 @@ export class GameModalsView {
                 ${s.flowDirectorEnabled ? '已开启' : '已关闭'}
               </button>
             </div>
+
+            <div class="setting-row">
+              <div>
+                <div style="font-weight:800;">🎬 过场动画（出场 / Boss / 胜利）</div>
+                <div style="font-size:11px;color:var(--text-dim);">优先播放对应过场视频，未放置时自动演播 3D 实时运镜</div>
+              </div>
+              <button type="button" class="btn-lego ${s.cinematicsEnabled ? 'btn-lego-jade' : ''}" data-toggle="cinematicsEnabled">
+                ${s.cinematicsEnabled ? '已开启' : '已关闭'}
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -701,7 +716,8 @@ export class GameModalsView {
         const key = btn.dataset.toggle as
           | 'showDamageNumbers'
           | 'screenShake'
-          | 'flowDirectorEnabled';
+          | 'flowDirectorEnabled'
+          | 'cinematicsEnabled';
         this.settings[key] = !this.settings[key];
         emitChange();
         this.renderSettingsModal();

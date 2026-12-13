@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   BOSSES,
+  CINEMATIC_SLOT_META,
   COMBO_DECAY_SEC,
   DEFAULT_CAMERA_ZOOM,
   MAX_CAMERA_ZOOM,
@@ -11,6 +12,11 @@ import {
   resolveDifficultyModifiers,
 } from './config';
 import { SoundEngine } from './audio/soundEngine';
+import { CinematicDirector } from './cinematic/CinematicDirector';
+import {
+  DevStudioController,
+  captureCanvas1080p,
+} from './cinematic/DevStudioController';
 import { CombatSystem } from './combat/skills';
 import { SupportSystem } from './combat/supports';
 import { EnemyManager } from './enemies/enemyManager';
@@ -29,6 +35,9 @@ import { LegoFxSystem } from './lego/particles';
 import { disposeLegoTextures } from './lego/textures';
 import { StorageManager } from './storage';
 import type {
+  BossKind,
+  CinematicRequest,
+  CinematicSlotId,
   CombatCallbacks,
   CustomDifficultyConfig,
   DamageNumberEvent,
@@ -96,6 +105,17 @@ export class GameEngine {
   private readonly inputManager: InputManager;
   private readonly storageManager = new StorageManager();
   private readonly uiManager: UIManager;
+  private readonly cinematicDirector = new CinematicDirector();
+  private readonly devStudio: DevStudioController;
+
+  // 开发者模式 & 过场控制状态
+  private devModeEnabled = false;
+  private devCheatUsedThisRun = false;
+  private devGodMode = false;
+  private cinematicReturnPhase: 'playing' | 'dev_studio' | 'victory_summary' = 'playing';
+  private cinematicFocusBossId: number | null = null;
+  private cinematicAfterBanner: { text: string; color: string } | null = null;
+  private studioPrevZoneId = 'dojo_plaza';
 
   private saveData: MetaSaveData;
   private phase: GamePhase = 'menu';
@@ -227,8 +247,53 @@ export class GameEngine {
       onZoomReset: () => this.resetCameraZoom(),
       onUpgradeTalent: (id) => this.handleUpgradeTalent(id),
       onRefundTalents: () => this.handleRefundTalents(),
+      onEnterDevStudio: () => this.enterDevStudio(),
+      onToggleDevMode: () => {
+        this.setDevModeEnabled(!this.devModeEnabled);
+        this.soundEngine.playSfx('ui_click');
+      },
+      onExitDevStudio: () => this.exitDevStudio(),
+      onStudioSelectSlot: (slotId) => this.devStudio.selectSlot(slotId),
+      onStudioSelectZone: (zoneId) => this.devStudio.selectZone(zoneId),
+      onStudioSelectPose: (pose) => this.devStudio.setPose(pose),
+      onStudioToggleFrozen: () => this.devStudio.toggleFrozen(),
+      onStudioApplyKeyframe: (kf) => this.devStudio.applyKeyframe(kf),
+      onStudioResetCamera: () => this.devStudio.resetCamera(),
+      onStudioCaptureCurrent: () => this.devStudio.captureCurrentFrame(),
+      onStudioCapturePair: () => this.devStudio.captureStartAndEndPair(),
+      onStudioPreview3D: () => this.previewStudioCinematic(true),
+      onStudioPreviewBest: () => this.previewStudioCinematic(false),
+      onStudioBindLocalVideo: (slotId, file) => this.bindStudioLocalVideo(slotId, file),
+      onStudioClearLocalVideo: (slotId) => {
+        this.cinematicDirector.clearLocalVideoOverride(slotId);
+        this.devStudio.refreshVideoStatus();
+      },
+      onDevSpawnBoss: (bossKind) => this.devSpawnBoss(bossKind),
+      onDevTriggerVictory: () => this.devTriggerVictory(),
+      onDevToggleGodMode: () => this.devToggleGodMode(),
+      onDevLevelUp: () => this.devLevelUp(),
+      onDevCaptureBattle1080p: () => this.devCaptureBattleScreenshot(),
       onPlayUiSfx: () => this.soundEngine.playSfx('ui_click'),
     });
+
+    this.devStudio = new DevStudioController(
+      this.scene,
+      this.camera,
+      this.renderer,
+      this.container,
+      this.fxSystem,
+      this.cinematicDirector,
+      (studioState) => this.uiManager.updateDevStudioState(studioState),
+    );
+
+    const urlDev =
+      typeof window !== 'undefined' &&
+      (new URLSearchParams(window.location.search).get('dev') === '1' ||
+        new URLSearchParams(window.location.search).get('dev') === 'true' ||
+        window.location.hash === '#dev' ||
+        window.location.hash === '#dev=1');
+    this.setDevModeEnabled(urlDev);
+    window.addEventListener('keydown', this.handleGlobalKeyDown, true);
 
     // 6. 构建跨模块战斗回调契约
     this.combatCallbacks = {
@@ -311,23 +376,53 @@ export class GameEngine {
     this.shakeTimer = 0;
     this.shakeIntensity = 0;
     this.playerHitFlashTimer = 0;
+    this.devCheatUsedThisRun = false;
+    this.devGodMode = false;
+    this.uiManager.setDevGodMode(false);
+
+    const modeLabel = mode === 'boss_10m' ? '10分钟 Boss 决战' : '无尽波次挑战';
+    const ninjaCfg = NINJAS[ninjaId];
+    const startBanner = {
+      text: `${ninjaCfg.name} 出击！目标：${modeLabel}`,
+      color: ninjaCfg.accentColor,
+    };
+
+    if (this.saveData.settings.cinematicsEnabled) {
+      this.syncPlayerRig(0);
+      this.world.update(0, this.player.x, this.player.z);
+      const slotId = `intro_${ninjaId}` as CinematicSlotId;
+      const meta = CINEMATIC_SLOT_META[slotId];
+      this.cinematicAfterBanner = startBanner;
+      this.playCinematic(
+        {
+          kind: 'intro',
+          slotId,
+          ninjaId,
+          focusX: this.player.x,
+          focusZ: this.player.z,
+          focusFacing: this.player.facing,
+          title: meta.title,
+          subtitle: meta.subtitle,
+          accentColor: meta.accentColor,
+          badge: meta.badge,
+        },
+        'playing',
+      );
+      return;
+    }
 
     this.phase = 'playing';
     this.inputManager.setInGame(true);
     this.soundEngine.setLowHpWarning(false);
     this.soundEngine.setPaused(false);
     this.soundEngine.startBgm();
-
-    const modeLabel = mode === 'boss_10m' ? '10分钟 Boss 决战' : '无尽波次挑战';
-    const ninjaCfg = NINJAS[ninjaId];
-    this.showBanner(
-      `${ninjaCfg.name} 出击！目标：${modeLabel}`,
-      ninjaCfg.accentColor,
-    );
+    this.showBanner(startBanner.text, startBanner.color);
     this.syncHudSnapshot();
   }
 
   private returnToMenu(): void {
+    this.cinematicDirector.skip();
+    this.devStudio.exit();
     this.clearRunEntities();
     this.phase = 'menu';
     this.inputManager.setInGame(false);
@@ -380,6 +475,31 @@ export class GameEngine {
 
   private finishRun(victory: boolean): void {
     if (this.phase === 'victory' || this.phase === 'gameover') return;
+    if (victory && this.saveData.settings.cinematicsEnabled) {
+      const slotId = `victory_${this.ninjaId}` as CinematicSlotId;
+      const meta = CINEMATIC_SLOT_META[slotId];
+      this.playCinematic(
+        {
+          kind: 'victory',
+          slotId,
+          ninjaId: this.ninjaId,
+          focusX: this.player.x,
+          focusZ: this.player.z,
+          focusFacing: this.player.facing,
+          title: meta.title,
+          subtitle: meta.subtitle,
+          accentColor: meta.accentColor,
+          badge: meta.badge,
+        },
+        'victory_summary',
+      );
+      return;
+    }
+    this.finalizeFinishRun(victory);
+  }
+
+  private finalizeFinishRun(victory: boolean): void {
+    if (this.phase === 'victory' || this.phase === 'gameover') return;
 
     const diffMult = resolveDifficultyModifiers(
       this.difficulty,
@@ -398,12 +518,13 @@ export class GameEngine {
       level: this.player.level,
       kills: this.kills,
       maxCombo: this.maxCombo,
-      studsEarned: totalStuds,
+      studsEarned: this.devCheatUsedThisRun ? 0 : totalStuds,
       peakDps: this.flowDirector.getPeakDps(),
       secondWindCount: this.player.secondWindCount,
       goblinsKilled: this.goblinsKilled,
       defeatedBy: victory ? undefined : this.enemyManager.getLastDamageSource(),
       flowDirectorEnabled: this.saveData.settings.flowDirectorEnabled,
+      devModeRun: this.devCheatUsedThisRun,
       skills: this.combatSystem.getSkills(),
       synergies: this.combatSystem.getSynergies(),
       support: this.supportSystem.getState()?.id ?? null,
@@ -411,8 +532,10 @@ export class GameEngine {
     };
 
     this.currentSummary = summary;
-    this.saveData = this.storageManager.recordRun(this.saveData, summary);
-    this.uiManager.setSaveData(this.saveData);
+    if (!this.devCheatUsedThisRun) {
+      this.saveData = this.storageManager.recordRun(this.saveData, summary);
+      this.uiManager.setSaveData(this.saveData);
+    }
 
     this.phase = victory ? 'victory' : 'gameover';
     this.inputManager.setInGame(false);
@@ -501,6 +624,7 @@ export class GameEngine {
 
   private applySettings(settings: GameSettings): void {
     this.soundEngine.applySettings(settings);
+    this.cinematicDirector.setSfxVolume(settings.sfxVolume);
     this.world.setQuality(settings.quality);
     this.inputManager.setTouchMode(settings.showTouchControls);
     this.flowDirector.setEnabled(settings.flowDirectorEnabled);
@@ -560,6 +684,226 @@ export class GameEngine {
   }
 
   // ============================================================
+  // 过场动画与开发者模式（摄影棚 / 局内调试）
+  // ============================================================
+
+  private setDevModeEnabled(enabled: boolean): void {
+    this.devModeEnabled = enabled;
+    this.uiManager.setDevModeEnabled(enabled);
+    if (!enabled && this.phase === 'dev_studio') {
+      this.exitDevStudio();
+    }
+  }
+
+  private readonly handleGlobalKeyDown = (e: KeyboardEvent): void => {
+    if (this.disposed) return;
+
+    if (e.key === 'F9') {
+      e.preventDefault();
+      this.setDevModeEnabled(!this.devModeEnabled);
+      this.soundEngine.playSfx('ui_click');
+      if (this.phase === 'playing') {
+        this.showBanner(
+          this.devModeEnabled ? '🛠️ 开发者模式已解锁（调试局不入真实存档）' : '开发者模式已关闭',
+          '#38bdf8',
+        );
+      }
+      return;
+    }
+
+    if (
+      this.phase === 'cinematic' &&
+      (e.key === ' ' || e.key === 'Escape' || e.key === 'Enter')
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.cinematicDirector.skip();
+    }
+  };
+
+  private enterDevStudio(): void {
+    if (!this.devModeEnabled) return;
+    this.clearRunEntities();
+    this.phase = 'dev_studio';
+    this.inputManager.setInGame(false);
+    this.soundEngine.setLowHpWarning(false);
+    this.soundEngine.setPaused(true);
+    this.devStudio.enter('intro_kai');
+    this.uiManager.showScreen('dev_studio');
+  }
+
+  private exitDevStudio(): void {
+    this.cinematicDirector.skip();
+    this.devStudio.exit();
+    this.phase = 'menu';
+    this.inputManager.setInGame(false);
+    this.soundEngine.setPaused(true);
+    this.uiManager.setSaveData(this.saveData);
+    this.uiManager.showScreen('menu');
+  }
+
+  private previewStudioCinematic(forceRealtime3D: boolean): void {
+    if (this.phase !== 'dev_studio') return;
+    const req = this.devStudio.buildPreviewRequest();
+    this.playCinematic(req, 'dev_studio', forceRealtime3D);
+  }
+
+  private bindStudioLocalVideo(slotId: CinematicSlotId, file: File): void {
+    const url = URL.createObjectURL(file);
+    this.cinematicDirector.setLocalVideoOverride(slotId, url, file.name);
+    this.devStudio.refreshVideoStatus();
+  }
+
+  private triggerBossIntroCinematic(boss: EnemyState): void {
+    const kind = boss.kind as BossKind;
+    const meta = CINEMATIC_SLOT_META[kind];
+    if (!meta) return;
+    this.cinematicFocusBossId = boss.id;
+    this.playCinematic(
+      {
+        kind: 'boss_intro',
+        slotId: kind,
+        bossKind: kind,
+        focusX: boss.x,
+        focusZ: boss.z,
+        focusFacing: Math.atan2(this.player.x - boss.x, this.player.z - boss.z),
+        title: meta.title,
+        subtitle: meta.subtitle,
+        accentColor: meta.accentColor,
+        badge: meta.badge,
+      },
+      'playing',
+    );
+  }
+
+  private playCinematic(
+    req: CinematicRequest,
+    returnPhase: 'playing' | 'dev_studio' | 'victory_summary',
+    forceRealtime3D = false,
+  ): void {
+    this.cinematicReturnPhase = returnPhase;
+    this.phase = 'cinematic';
+    this.inputManager.setInGame(false);
+    this.soundEngine.setLowHpWarning(false);
+    this.soundEngine.setPaused(true);
+    this.uiManager.showScreen('cinematic');
+
+    this.cinematicDirector.start(
+      req,
+      this.uiManager.getCinematicOverlay(),
+      {
+        onScreenShake: (intensity) => this.triggerScreenShake(intensity),
+        onPlaySfx: (sfx) => this.soundEngine.playSfx(sfx),
+        onComplete: () => {
+          this.cinematicFocusBossId = null;
+
+          if (this.cinematicReturnPhase === 'dev_studio') {
+            this.phase = 'dev_studio';
+            this.uiManager.showScreen('dev_studio');
+            return;
+          }
+
+          if (this.cinematicReturnPhase === 'victory_summary') {
+            this.finalizeFinishRun(true);
+            return;
+          }
+
+          // 返回战斗：赋予 1 秒结束保护无敌，防止开局或 Boss 登场贴脸暴毙
+          this.player.invulnTimer = Math.max(this.player.invulnTimer, 1.0);
+          this.phase = 'playing';
+          this.inputManager.setInGame(true);
+          this.soundEngine.setPaused(false);
+          this.soundEngine.startBgm();
+          if (this.cinematicAfterBanner) {
+            this.showBanner(
+              this.cinematicAfterBanner.text,
+              this.cinematicAfterBanner.color,
+            );
+            this.cinematicAfterBanner = null;
+          }
+          this.syncHudSnapshot();
+        },
+      },
+      forceRealtime3D,
+    );
+  }
+
+  private devSpawnBoss(bossKind: BossKind): void {
+    if (!this.devModeEnabled || this.phase !== 'playing') return;
+    this.devCheatUsedThisRun = true;
+
+    const angle = this.player.facing;
+    const rawX = this.player.x + Math.sin(angle) * 14;
+    const rawZ = this.player.z + Math.cos(angle) * 14;
+    const pos = this.world.resolveMovement(rawX, rawZ, 1.8);
+    const diff = resolveDifficultyModifiers(
+      this.difficulty,
+      this.saveData.customDifficulty,
+    );
+
+    const boss = this.enemyManager.spawnBoss(
+      bossKind,
+      pos.x,
+      pos.z,
+      diff.enemyHpMult,
+      diff.enemyDamageMult,
+      this.combatCallbacks,
+    );
+    this.syncPlayerRig(0);
+    this.syncEnemyRigs(0);
+
+    if (this.saveData.settings.cinematicsEnabled) {
+      this.triggerBossIntroCinematic(boss);
+    } else {
+      this.showBanner(`🛠️ 调试召唤：${BOSSES[bossKind].name}`, '#c084fc');
+    }
+  }
+
+  private devTriggerVictory(): void {
+    if (!this.devModeEnabled || this.phase !== 'playing') return;
+    this.devCheatUsedThisRun = true;
+    this.finishRun(true);
+  }
+
+  private devToggleGodMode(): void {
+    if (!this.devModeEnabled || this.phase !== 'playing') return;
+    this.devCheatUsedThisRun = true;
+    this.devGodMode = !this.devGodMode;
+    this.uiManager.setDevGodMode(this.devGodMode);
+    this.showBanner(
+      this.devGodMode ? '🛠️ 调试无敌已开启（本局不计入真实存档）' : '🛠️ 调试无敌已关闭',
+      '#38bdf8',
+    );
+  }
+
+  private devLevelUp(): void {
+    if (!this.devModeEnabled || this.phase !== 'playing') return;
+    this.devCheatUsedThisRun = true;
+    this.player.level += 1;
+    this.player.xp = 0;
+    this.player.xpToNext = Math.round(this.player.xpToNext * 1.15);
+    this.soundEngine.playSfx('levelup');
+    this.openLevelUpModal();
+  }
+
+  private devCaptureBattleScreenshot(): void {
+    if (!this.devModeEnabled) return;
+    const ok = captureCanvas1080p(
+      this.renderer,
+      this.scene,
+      this.camera,
+      this.container,
+      `battle_${this.ninjaId}_${Math.floor(this.elapsedSec)}s.png`,
+    );
+    if (this.phase === 'playing') {
+      this.showBanner(
+        ok ? '📸 已导出 1920×1080 纯净战局截图' : '❌ 战局截图失败',
+        '#34d399',
+      );
+    }
+  }
+
+  // ============================================================
   // 主循环
   // ============================================================
 
@@ -579,11 +923,13 @@ export class GameEngine {
   private tick(dt: number): void {
     const input = this.inputManager.consumeInput();
 
-    // 滚轮 / +/- / 双指捏合 / 0键复位镜距
-    if (input.resetZoomPressed) {
-      this.resetCameraZoom();
-    } else if (Math.abs(input.zoomDelta) > 0.001) {
-      this.adjustCameraZoom(input.zoomDelta);
+    // 滚轮 / +/- / 双指捏合 / 0键复位镜距（过场与摄影棚中交由各自控制器接管）
+    if (this.phase !== 'dev_studio' && this.phase !== 'cinematic') {
+      if (input.resetZoomPressed) {
+        this.resetCameraZoom();
+      } else if (Math.abs(input.zoomDelta) > 0.001) {
+        this.adjustCameraZoom(input.zoomDelta);
+      }
     }
 
     // 主菜单：渲染古镇巡游预览背景
@@ -597,6 +943,40 @@ export class GameEngine {
       );
       this.camera.lookAt(0, 1.5, 0);
       this.world.update(dt, 0, 0);
+      return;
+    }
+
+    // 开发者摄影棚摆拍模式
+    if (this.phase === 'dev_studio') {
+      this.devStudio.update(dt);
+      const focus = this.devStudio.getActorFocus();
+      const zId = this.devStudio.getState().zoneId;
+      if (zId !== this.studioPrevZoneId) {
+        this.studioPrevZoneId = zId;
+      }
+      this.world.update(dt, focus.x, focus.z);
+      this.fxSystem.update(dt);
+      return;
+    }
+
+    // 电影过场演出模式（暂停战斗与计时）
+    if (this.phase === 'cinematic') {
+      const req = this.cinematicDirector.getCurrentRequest();
+      const focusX = req?.focusX ?? this.player.x;
+      const focusZ = req?.focusZ ?? this.player.z;
+      const ninjaRig =
+        this.cinematicReturnPhase === 'dev_studio'
+          ? this.devStudio.getNinjaRig()
+          : this.playerRig;
+      const bossRig =
+        this.cinematicReturnPhase === 'dev_studio'
+          ? this.devStudio.getBossRig()
+          : this.cinematicFocusBossId !== null
+            ? (this.enemyRigs.get(this.cinematicFocusBossId) ?? null)
+            : null;
+      this.cinematicDirector.update(dt, this.camera, ninjaRig, bossRig, this.fxSystem);
+      this.world.update(dt, focusX, focusZ);
+      this.fxSystem.update(dt);
       return;
     }
 
@@ -732,6 +1112,10 @@ export class GameEngine {
       this.spawnPickup('heal', 18, clamped.x, clamped.z);
     }
 
+    if (this.devGodMode) {
+      this.player.invulnTimer = Math.max(this.player.invulnTimer, 0.25);
+    }
+
     this.enemyManager.update(
       dt,
       this.player,
@@ -750,6 +1134,14 @@ export class GameEngine {
     // 若 10 分钟模式击杀终极 Boss 加满都 -> 通关胜利
     if (waveResult.victoryTriggered) {
       this.finishRun(true);
+      return;
+    }
+
+    // 若当帧刷出了阶段/无尽 Boss -> 同步 Boss 3D 模型后触发 Boss 登场过场动画
+    if (waveResult.spawnedBoss && this.saveData.settings.cinematicsEnabled) {
+      this.syncPlayerRig(dt);
+      this.syncEnemyRigs(0);
+      this.triggerBossIntroCinematic(waveResult.spawnedBoss);
       return;
     }
 
@@ -1647,6 +2039,9 @@ export class GameEngine {
     }
 
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('keydown', this.handleGlobalKeyDown, true);
+    this.cinematicDirector.dispose();
+    this.devStudio.dispose();
     this.clearRunEntities();
 
     this.projGeoStar.dispose();

@@ -1830,3 +1830,321 @@
   box-shadow: 0 4px 16px rgba(245, 158, 11, 0.45);
   animation: pulseGold 0.85s infinite;
 }
+
+/* ============================================================
+   电影宽屏过场动画覆盖层
+   ============================================================ */
+.cinematic-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  pointer-events: auto;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.cinematic-overlay.is-video {
+  background: #020617;
+}
+
+.cinematic-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+  z-index: 1;
+}
+
+.cinematic-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: radial-gradient(circle at center, transparent 52%, rgba(2, 6, 23, 0.55) 100%);
+}
+
+.cinematic-bar {
+  position: relative;
+  z-index: 3;
+  width: 100%;
+  background: linear-gradient(180deg, rgba(2, 6, 23, 0.96), rgba(2, 6, 23, 0.88));
+}
+
+.cinematic-bar-top {
+  min-height: 54px;
+  padding: 12px 24px;
+  border-bottom: 1px solid rgba(250, 204, 21, 0.25);
+  display: flex;
+  align-items: center;
+}
+
+.cinematic-top-inner {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.cinematic-mode-tag {
+  font-size: 12px;
+  font-weight: 800;
+  color: #fde047;
+  letter-spacing: 0.5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(250, 204, 21, 0.4);
+}
+
+.cinematic-bar-bottom {
+  padding: 16px 28px 18px;
+  border-top: 1px solid rgba(250, 204, 21, 0.25);
+  background: linear-gradient(0deg, rgba(2, 6, 23, 0.98) 0%, rgba(2, 6, 23, 0.86) 100%);
+}
+
+.cinematic-bottom-inner {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.cinematic-caption-card {
+  display: flex;
+  align-items: stretch;
+  gap: 14px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cinematic-accent-bar {
+  width: 5px;
+  border-radius: 4px;
+  background: #facc15;
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.55);
+}
+
+.cinematic-caption-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.cinematic-badge {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+}
+
+.cinematic-title {
+  font-size: clamp(20px, 2.8vw, 30px);
+  font-weight: 900;
+  color: #f8fafc;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+}
+
+.cinematic-subtitle {
+  font-size: 13px;
+  color: #cbd5e1;
+  font-weight: 600;
+}
+
+.cinematic-skip-btn {
+  font-size: 12px;
+  padding: 8px 14px;
+  white-space: nowrap;
+}
+
+.cinematic-progress-track {
+  margin-top: 12px;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.25);
+  overflow: hidden;
+}
+
+.cinematic-progress-fill {
+  width: 0%;
+  height: 100%;
+  background: #facc15;
+  transition: width 0.08s linear;
+}
+
+/* ============================================================
+   开发者过场摄影棚 & 局内可折叠调试条
+   ============================================================ */
+.dev-studio-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 48;
+  pointer-events: none;
+  padding: 14px;
+  display: flex;
+  align-items: stretch;
+}
+
+.dev-studio-sidebar {
+  pointer-events: auto;
+  width: min(390px, calc(100vw - 28px));
+  max-height: calc(100vh - 28px);
+  display: flex;
+  flex-direction: column;
+  background: rgba(15, 23, 42, 0.88);
+  backdrop-filter: blur(8px);
+}
+
+.dev-studio-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.dev-studio-scroll {
+  padding: 10px 12px 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dev-status-banner {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(250, 204, 21, 0.35);
+  border-radius: 8px;
+  padding: 7px 10px;
+  line-height: 1.4;
+}
+
+.dev-block {
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgba(30, 41, 59, 0.68);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.dev-block-title {
+  font-size: 12px;
+  font-weight: 900;
+  color: #fde047;
+  margin-bottom: 7px;
+}
+
+.dev-sub-label {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-bottom: 4px;
+  font-weight: 700;
+}
+
+.dev-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.dev-chip {
+  pointer-events: auto;
+  cursor: pointer;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.86);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 700;
+  transition: transform 0.1s ease, border-color 0.12s ease, background 0.12s ease;
+}
+
+.dev-chip:hover {
+  border-color: var(--chip-accent, #facc15);
+  transform: translateY(-1px);
+}
+
+.dev-chip.is-selected {
+  background: rgba(245, 158, 11, 0.24);
+  border-color: var(--chip-accent, #facc15);
+  color: #fef08a;
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.25);
+}
+
+.dev-dropzone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 10px;
+  border-radius: 9px;
+  border: 1.5px dashed rgba(56, 189, 248, 0.55);
+  background: rgba(15, 23, 42, 0.72);
+  color: #bae6fd;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.dev-dropzone:hover,
+.dev-dropzone.is-dragover {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: #38bdf8;
+}
+
+.dev-studio-collapsed-bar {
+  pointer-events: auto;
+  align-self: flex-start;
+  display: flex;
+  gap: 8px;
+}
+
+.dev-battle-bar {
+  position: fixed;
+  top: 168px;
+  left: 14px;
+  z-index: 44;
+  pointer-events: none;
+}
+
+.dev-battle-pill {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.dev-battle-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+  min-width: 132px;
+}
+
+.dev-run-badge {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: rgba(56, 189, 248, 0.15);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
+}

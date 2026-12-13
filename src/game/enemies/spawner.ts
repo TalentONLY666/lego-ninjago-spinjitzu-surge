@@ -9,6 +9,7 @@ import type {
   CustomDifficultyConfig,
   DifficultyId,
   EnemyKind,
+  EnemyState,
   GameMode,
   WavePacingHudState,
   WorldQuery,
@@ -52,6 +53,7 @@ export interface SpawnerStepResult {
   victoryTriggered: boolean;
   spawnBreatherHeal: boolean;
   pacing: WavePacingHudState | null;
+  spawnedBoss?: EnemyState;
 }
 
 /**
@@ -189,6 +191,8 @@ export class WaveSpawner {
         }
       }
 
+      let spawnedBoss: EnemyState | undefined;
+
       // 阶段 Boss 节点刷出
       if (!this.samukaiSpawned && elapsedSec >= BOSSES.boss_samukai.spawnTimeSec) {
         this.samukaiSpawned = true;
@@ -202,6 +206,7 @@ export class WaveSpawner {
           callbacks,
         );
         boss.speed *= diff.enemySpeedMult;
+        spawnedBoss = boss;
       }
 
       if (!this.pythorSpawned && elapsedSec >= BOSSES.boss_pythor.spawnTimeSec) {
@@ -216,6 +221,7 @@ export class WaveSpawner {
           callbacks,
         );
         boss.speed *= diff.enemySpeedMult;
+        spawnedBoss = boss;
       }
 
       if (!this.garmadonSpawned && elapsedSec >= BOSSES.boss_garmadon.spawnTimeSec) {
@@ -231,6 +237,7 @@ export class WaveSpawner {
         );
         boss.speed *= diff.enemySpeedMult;
         this.garmadonId = boss.id;
+        spawnedBoss = boss;
       }
 
       this.updateBossModeWaves(
@@ -247,6 +254,7 @@ export class WaveSpawner {
         victoryTriggered: false,
         spawnBreatherHeal: pacingStep.spawnBreatherHeal,
         pacing: pacingStep.hud,
+        spawnedBoss,
       };
     }
 
@@ -261,6 +269,7 @@ export class WaveSpawner {
       }
     }
 
+    let spawnedEndlessBoss: EnemyState | undefined;
     if (elapsedSec >= this.nextEndlessBossAtSec) {
       const bossKind =
         ENDLESS_BOSS_ORDER[this.endlessBossCount % ENDLESS_BOSS_ORDER.length];
@@ -278,6 +287,7 @@ export class WaveSpawner {
         callbacks,
       );
       boss.speed *= diff.enemySpeedMult;
+      spawnedEndlessBoss = boss;
     }
 
     this.updateEndlessWaves(
@@ -294,6 +304,7 @@ export class WaveSpawner {
       victoryTriggered: false,
       spawnBreatherHeal: pacingStep.spawnBreatherHeal,
       pacing: pacingStep.hud,
+      spawnedBoss: spawnedEndlessBoss,
     };
   }
 

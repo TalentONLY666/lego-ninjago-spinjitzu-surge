@@ -203,6 +203,8 @@ export class StorageManager {
       ),
       flowDirectorEnabled:
         partial.flowDirectorEnabled ?? data.settings.flowDirectorEnabled ?? true,
+      cinematicsEnabled:
+        partial.cinematicsEnabled ?? data.settings.cinematicsEnabled ?? true,
     };
     const next: MetaSaveData = {
       ...data,
@@ -281,6 +283,10 @@ export class StorageManager {
         typeof raw.flowDirectorEnabled === 'boolean'
           ? raw.flowDirectorEnabled
           : def.flowDirectorEnabled,
+      cinematicsEnabled:
+        typeof raw.cinematicsEnabled === 'boolean'
+          ? raw.cinematicsEnabled
+          : def.cinematicsEnabled,
     };
   }
 
