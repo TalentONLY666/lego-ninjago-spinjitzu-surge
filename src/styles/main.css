@@ -2218,3 +2218,45 @@
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.02); }
 }
+
+.hud-boss-transform {
+  width: 100%;
+  padding: 12px 16px;
+  border-width: 2px;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.94), rgba(30, 27, 75, 0.92));
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
+  text-align: center;
+}
+
+.hud-transform-badge {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.8px;
+  margin-bottom: 3px;
+}
+
+.hud-transform-title {
+  font-size: 18px;
+  font-weight: 900;
+  color: #f8fafc;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.7);
+}
+
+.hud-transform-sub {
+  font-size: 12px;
+  color: #cbd5e1;
+  margin-top: 3px;
+  margin-bottom: 8px;
+}
+
+.hud-transform-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.25);
+  overflow: hidden;
+}
+
+.hud-transform-fill {
+  height: 100%;
+  transition: width 0.05s linear;
+}

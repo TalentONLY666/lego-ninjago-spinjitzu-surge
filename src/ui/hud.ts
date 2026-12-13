@@ -118,6 +118,11 @@ export class GameHudView {
   private dodgeHintEl!: HTMLSpanElement;
   private dodgeFillEl!: HTMLDivElement;
   private dodgeVignetteEl!: HTMLDivElement;
+  private transformBannerEl!: HTMLDivElement;
+  private transformBadgeEl!: HTMLDivElement;
+  private transformTitleEl!: HTMLDivElement;
+  private transformSubEl!: HTMLDivElement;
+  private transformFillEl!: HTMLDivElement;
 
   // 左下角技能与连携
   private synergyStripEl!: HTMLDivElement;
@@ -167,6 +172,7 @@ export class GameHudView {
       this.lowHpVignetteEl.classList.add('hidden');
       this.dodgeVignetteEl.classList.add('hidden');
       this.dodgePromptEl.classList.add('hidden');
+      this.transformBannerEl.classList.add('hidden');
       this.damageFlashEl.classList.remove('is-hp-hit', 'is-shield-hit', 'is-perfect-dodge');
       this.worldHpEl.classList.add('hidden');
     }
@@ -359,6 +365,20 @@ export class GameHudView {
     } else {
       this.dodgePromptEl.classList.add('hidden');
       this.dodgeVignetteEl.classList.add('hidden');
+    }
+
+    if (snapshot.bossTransform) {
+      const bt = snapshot.bossTransform;
+      this.transformBannerEl.classList.remove('hidden');
+      this.transformBannerEl.style.borderColor = bt.accentColor;
+      this.transformBadgeEl.textContent = `⚡ ${bt.bossName} · 形态变换时停（双方无敌）`;
+      this.transformBadgeEl.style.color = bt.accentColor;
+      this.transformTitleEl.textContent = bt.formTitle;
+      this.transformSubEl.textContent = bt.subtitle;
+      this.transformFillEl.style.background = bt.accentColor;
+      this.transformFillEl.style.width = `${Math.max(0, Math.min(100, bt.progress01 * 100)).toFixed(1)}%`;
+    } else {
+      this.transformBannerEl.classList.add('hidden');
     }
 
     // 4. 左下角技能、第 5 格援护与连携徽章
@@ -559,6 +579,14 @@ export class GameHudView {
             <div class="hud-dodge-fill" data-hud="dodge-fill" style="width:100%"></div>
           </div>
         </div>
+        <div class="lego-panel hud-boss-transform hidden" data-hud="boss-transform">
+          <div class="hud-transform-badge" data-hud="transform-badge"></div>
+          <div class="hud-transform-title" data-hud="transform-title"></div>
+          <div class="hud-transform-sub" data-hud="transform-sub"></div>
+          <div class="hud-transform-track">
+            <div class="hud-transform-fill" data-hud="transform-fill" style="width:0%"></div>
+          </div>
+        </div>
       </div>
 
       <!-- 底部居中：醒目纯红主血条 + 护盾 + 生命垂危提示 -->
@@ -669,6 +697,11 @@ export class GameHudView {
     this.dodgeTitleEl = q('[data-hud="dodge-title"]');
     this.dodgeHintEl = q('[data-hud="dodge-hint"]');
     this.dodgeFillEl = q('[data-hud="dodge-fill"]');
+    this.transformBannerEl = q('[data-hud="boss-transform"]');
+    this.transformBadgeEl = q('[data-hud="transform-badge"]');
+    this.transformTitleEl = q('[data-hud="transform-title"]');
+    this.transformSubEl = q('[data-hud="transform-sub"]');
+    this.transformFillEl = q('[data-hud="transform-fill"]');
 
     this.synergyStripEl = q('[data-hud="synergies"]');
     const skillsRow = q('[data-hud="skills-row"]');

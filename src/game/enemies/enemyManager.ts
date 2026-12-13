@@ -1,6 +1,7 @@
 import { BOSSES, ENEMY_DISPLAY_NAMES } from '../config';
 import type {
   BossHudState,
+  BossTransformEvent,
   CombatCallbacks,
   DodgePromptHudState,
   ElementType,
@@ -11,6 +12,10 @@ import type {
   PlayerState,
   WorldQuery,
 } from '../types';
+
+function isMechanicStructure(kind: EnemyKind): boolean {
+  return kind === 'blood_totem' || kind === 'fang_altar' || kind === 'shadow_pillar';
+}
 
 interface EnemyBaseSpec {
   hp: number;
@@ -30,6 +35,8 @@ const ENEMY_SPECS: Record<
   shadow_elite: { hp: 245, speed: 4.3, damage: 29, radius: 0.85 },
   treasure_goblin: { hp: 155, speed: 5.5, damage: 0, radius: 0.62 },
   blood_totem: { hp: 550, speed: 0, damage: 0, radius: 0.72 },
+  fang_altar: { hp: 1150, speed: 0, damage: 0, radius: 0.78 },
+  shadow_pillar: { hp: 1650, speed: 0, damage: 0, radius: 0.8 },
 };
 
 const ELEMENT_COLORS: Record<ElementType, string> = {
@@ -62,6 +69,8 @@ interface PendingBloodStrike {
   timer: number;
   damage: number;
   sourceName: string;
+  fxKind?: string;
+  color?: string;
 }
 
 interface BossRuntimeState {
@@ -75,7 +84,9 @@ interface BossRuntimeState {
     | 'whirlwind'
     | 'leap_up'
     | 'leap_slam'
-    | 'windup_screen_pulse';
+    | 'windup_screen_pulse'
+    | 'stealth_stalk'
+    | 'ambush_strike';
   phaseTimer: number;
   phaseMaxTimer: number;
   targetX: number;
@@ -84,6 +95,8 @@ interface BossRuntimeState {
   whirlTick: number;
   phaseText: string;
   leapSlamsLeft: number;
+  ambushCountLeft: number;
+  weaponIndex: number;
   p2Triggered: boolean;
   p3Triggered: boolean;
   hadTotemsAlive: boolean;
@@ -188,6 +201,9 @@ export class EnemyManager {
         visualY: 0,
         damageReduction: 0,
         vulnTimer: 0,
+        invulnerable: false,
+        stealthAlpha: 1,
+        transformStage: 1,
       };
       this.enemies.push(boss);
       this.bossStates.set(boss.id, {
@@ -200,8 +216,15 @@ export class EnemyManager {
         targetZ: z,
         aoeRadius: 4.5,
         whirlTick: 0,
-        phaseText: kind === 'boss_samukai' ? '跃空砸地与赤刃冲锋' : bCfg.skillsDesc,
+        phaseText:
+          kind === 'boss_samukai'
+            ? '跃空砸地与赤刃冲锋'
+            : kind === 'boss_pythor'
+              ? '光学隐身潜行与剧毒齐射'
+              : '四大黄金武器共鸣轮转',
         leapSlamsLeft: 1,
+        ambushCountLeft: 1,
+        weaponIndex: 0,
         p2Triggered: false,
         p3Triggered: false,
         hadTotemsAlive: false,
@@ -289,6 +312,18 @@ export class EnemyManager {
     isSynergy = false,
   ): { killed: boolean; finalDamage: number } {
     if (enemy.hp <= 0) {
+      return { killed: false, finalDamage: 0 };
+    }
+    if (enemy.invulnerable) {
+      callbacks.onDamageNumber({
+        id: Math.floor(Math.random() * 1_000_000_000),
+        worldX: enemy.x,
+        worldY: enemy.isBoss ? 2.8 + (enemy.visualY ?? 0) : 1.4,
+        worldZ: enemy.z,
+        amount: 0,
+        color: '#38bdf8',
+        label: '无敌变身中',
+      });
       return { killed: false, finalDamage: 0 };
     }
 
@@ -385,22 +420,58 @@ export class EnemyManager {
     const cfg = BOSSES[best.kind];
     const runtime = this.bossStates.get(best.id);
     let phaseText = runtime?.phaseText ?? cfg.skillsDesc;
-    if (best.kind === 'boss_samukai' && runtime) {
-      const stagePrefix =
-        runtime.stage === 3
-          ? '[P3 · 猩红雷暴狂暴]'
-          : runtime.stage === 2
-            ? '[P2 · 血雷图腾阵]'
-            : '[P1 · 血雷降临]';
-      if ((best.vulnTimer ?? 0) > 0) {
-        phaseText = `${stagePrefix} 💥 破防眩晕！全伤害 ×1.4 (${(best.vulnTimer ?? 0).toFixed(1)}s)`;
-      } else if ((best.damageReduction ?? 0) > 0) {
-        const left = this.enemies.filter(
-          (e) => e.kind === 'blood_totem' && e.ownerBossId === best.id && e.hp > 0,
-        ).length;
-        phaseText = `${stagePrefix} 🛡 图腾庇护 75% 减伤 · 剩 ${left}/3 根图腾`;
-      } else {
-        phaseText = `${stagePrefix} ${runtime.phaseText}`;
+    if (runtime) {
+      if (best.kind === 'boss_samukai') {
+        const stagePrefix =
+          runtime.stage === 3
+            ? '[P3 · 猩红雷暴狂暴]'
+            : runtime.stage === 2
+              ? '[P2 · 血雷图腾阵]'
+              : '[P1 · 血雷降临]';
+        if ((best.vulnTimer ?? 0) > 0) {
+          phaseText = `${stagePrefix} 💥 破防眩晕！全伤害 ×1.4 (${(best.vulnTimer ?? 0).toFixed(1)}s)`;
+        } else if ((best.damageReduction ?? 0) > 0) {
+          const left = this.enemies.filter(
+            (e) => e.kind === 'blood_totem' && e.ownerBossId === best.id && e.hp > 0,
+          ).length;
+          phaseText = `${stagePrefix} 🛡 图腾庇护 75% 减伤 · 剩 ${left}/3 根图腾`;
+        } else {
+          phaseText = `${stagePrefix} ${runtime.phaseText}`;
+        }
+      } else if (best.kind === 'boss_pythor') {
+        const stagePrefix =
+          runtime.stage === 3
+            ? '[P3 · 白化毒王蜕变]'
+            : runtime.stage === 2
+              ? '[P2 · 蛇族毒牙祭坛]'
+              : '[P1 · 阿纳康德莱潜行]';
+        if ((best.vulnTimer ?? 0) > 0) {
+          phaseText = `${stagePrefix} 💥 祭坛全破眩晕！全伤害 ×1.4 (${(best.vulnTimer ?? 0).toFixed(1)}s)`;
+        } else if ((best.damageReduction ?? 0) > 0) {
+          const left = this.enemies.filter(
+            (e) => e.kind === 'fang_altar' && e.ownerBossId === best.id && e.hp > 0,
+          ).length;
+          phaseText = `${stagePrefix} 🛡 毒牙庇护 65% 减伤+回血 · 剩 ${left}/3 座祭坛`;
+        } else {
+          phaseText = `${stagePrefix} ${runtime.phaseText}`;
+        }
+      } else if (best.kind === 'boss_garmadon') {
+        const stagePrefix =
+          runtime.stage === 3
+            ? '[P3 · 鬼族真身 Oni]'
+            : runtime.stage === 2
+              ? '[P2 · 四元素暗影结界]'
+              : '[P1 · 四黄金武器]';
+        if ((best.vulnTimer ?? 0) > 0) {
+          phaseText = `${stagePrefix} 💥 共鸣柱全破！全伤害 ×1.45 (${(best.vulnTimer ?? 0).toFixed(1)}s)`;
+        } else if ((best.damageReduction ?? 0) > 0) {
+          const left = this.enemies.filter(
+            (e) => e.kind === 'shadow_pillar' && e.ownerBossId === best.id && e.hp > 0,
+          ).length;
+          phaseText = `${stagePrefix} 🛡 元素庇护 75% 减伤 · 剩 ${left}/4 根暗影柱`;
+        } else {
+          phaseText = `${stagePrefix} ${runtime.phaseText}`;
+        }
       }
     }
     return {
@@ -414,6 +485,87 @@ export class EnemyManager {
     };
   }
 
+  /** 形态变换短暂时停结束后由 GameEngine 调用，解除无敌并落地新阶段机制 */
+  completeBossTransform(
+    bossId: number,
+    stage: 2 | 3,
+    world: WorldQuery,
+    callbacks: CombatCallbacks,
+  ): void {
+    const boss = this.enemies.find((e) => e.id === bossId && e.hp > 0);
+    const state = this.bossStates.get(bossId);
+    if (!boss || !state) return;
+
+    boss.invulnerable = false;
+    boss.transformStage = stage;
+    boss.visualY = 0;
+    boss.stealthAlpha = 1.0;
+    state.stage = stage;
+    state.phase = 'chase';
+    boss.attackCooldown = 0.9;
+
+    if (boss.kind === 'boss_pythor') {
+      if (stage === 2) {
+        this.spawnBossStructures(
+          boss,
+          state,
+          'fang_altar',
+          3,
+          10.0,
+          0.65,
+          '#a3e635',
+          'venom_pillar',
+          '🛡 派梭开启【蛇族毒牙祭坛】65%减伤并持续回血！快击碎 3 座祭坛！',
+          world,
+          callbacks,
+        );
+      } else {
+        boss.speed = Math.max(boss.speed, 6.7);
+        state.phaseText = '白化毒王二连隐身突袭 + 大吞噬者震波！';
+        callbacks.onSpawnFx('venom_pillar', {
+          x: boss.x,
+          z: boss.z,
+          radius: 6.5,
+          color: '#e879f9',
+        });
+        callbacks.onBanner(
+          '👑 派梭褪鳞蜕变为【白化阿纳康德莱毒王】！二连隐身突袭来袭！',
+          '#e879f9',
+        );
+      }
+    } else if (boss.kind === 'boss_garmadon') {
+      if (stage === 2) {
+        this.spawnBossStructures(
+          boss,
+          state,
+          'shadow_pillar',
+          4,
+          10.5,
+          0.75,
+          '#a855f7',
+          'shadow_pillar',
+          '⚔ 加满都唤醒【四元素暗影柱】获得 75% 减伤！快击碎 4 根共鸣柱！',
+          world,
+          callbacks,
+          ['fire', 'lightning', 'ice', 'earth'],
+        );
+      } else {
+        boss.speed = Math.max(boss.speed, 6.5);
+        state.phaseText = '鬼族暗影真身 · 四武器齐发！';
+        callbacks.onSpawnFx('shadow_pillar', {
+          x: boss.x,
+          z: boss.z,
+          radius: 7.5,
+          color: '#a855f7',
+        });
+        callbacks.onBanner(
+          '👹 加满都觉醒【鬼族暗影真身 Oni Garmadon】！全武器狂暴解放！',
+          '#c084fc',
+        );
+      }
+    }
+  }
+
   /** 每帧更新怪物异常状态、AI 移动、投射物、玩家受击与复活 */
   update(
     dt: number,
@@ -423,6 +575,7 @@ export class EnemyManager {
     onPlayerDamaged: (info: PlayerDamageInfo) => void,
     onPlayerRevived: () => void,
     onPerfectDodge?: () => void,
+    onBossTransform?: (evt: BossTransformEvent) => void,
   ): void {
     this.elapsedSec += dt;
     this.activeDodgePrompt = null;
@@ -431,9 +584,9 @@ export class EnemyManager {
     const alive: EnemyState[] = [];
     for (const e of this.enemies) {
       if (e.hp <= 0) {
-        if (e.kind === 'boss_samukai') {
+        if (e.isBoss) {
           for (const other of this.enemies) {
-            if (other.kind === 'blood_totem' && other.ownerBossId === e.id) {
+            if (isMechanicStructure(other.kind) && other.ownerBossId === e.id) {
               other.hp = 0;
             }
           }
@@ -512,8 +665,9 @@ export class EnemyManager {
             onPlayerDamaged,
             onPlayerRevived,
             onPerfectDodge,
+            onBossTransform,
           );
-        } else if (e.kind !== 'blood_totem') {
+        } else if (!isMechanicStructure(e.kind)) {
           this.updateMinionBehavior(e, dt, chillFactor, player, callbacks);
         }
       } else {
@@ -524,8 +678,8 @@ export class EnemyManager {
         }
       }
 
-      // 非冲锋状态且非图腾施加邻近排斥分离力，防止怪物全部挤成一团
-      if (e.chargePhase !== 'charging' && e.kind !== 'blood_totem') {
+      // 非冲锋状态且非图腾/祭坛/暗影柱施加邻近排斥分离力，防止怪物全部挤成一团
+      if (e.chargePhase !== 'charging' && !isMechanicStructure(e.kind)) {
         const sep = this.computeSeparationForce(e);
         e.x += sep.fx * dt;
         e.z += sep.fz * dt;
@@ -537,10 +691,11 @@ export class EnemyManager {
       e.x = clamped.x;
       e.z = clamped.z;
 
-      // 与玩家身体接触扣血判定（盗宝骷髅、图腾、以及处于高空中的 Boss 不造成碰撞伤害）
+      // 与玩家身体接触扣血判定（盗宝骷髅、机制柱体、隐身态、以及高空 Boss 不造成碰撞伤害）
       if (
         e.kind !== 'treasure_goblin' &&
-        e.kind !== 'blood_totem' &&
+        !isMechanicStructure(e.kind) &&
+        (e.stealthAlpha ?? 1) > 0.5 &&
         (e.visualY ?? 0) <= 0.8 &&
         !playerTookDamageThisFrame &&
         player.invulnTimer <= 0 &&
@@ -773,6 +928,7 @@ export class EnemyManager {
     onPlayerDamaged: (info: PlayerDamageInfo) => void,
     onPlayerRevived: () => void,
     onPerfectDodge?: () => void,
+    onBossTransform?: (evt: BossTransformEvent) => void,
   ): void {
     const state = this.bossStates.get(boss.id);
     if (!state) return;
@@ -793,219 +949,35 @@ export class EnemyManager {
       return;
     }
 
-    const dx = player.x - boss.x;
-    const dz = player.z - boss.z;
-    const dist = Math.hypot(dx, dz) || 0.001;
-    const dirX = dx / dist;
-    const dirZ = dz / dist;
-
-    // 1. 正在执行招式阶段
-    if (state.phase === 'windup_aoe') {
-      boss.vx = 0;
-      boss.vz = 0;
-      state.phaseTimer -= dt;
-      if (state.phaseTimer <= 0) {
-        // 引爆红圈 AOE 攻击
-        const r = state.aoeRadius;
-        const pdx = player.x - state.targetX;
-        const pdz = player.z - state.targetZ;
-        if (pdx * pdx + pdz * pdz <= (r + 0.5) ** 2) {
-          this.applyDamageToPlayer(
-            Math.round(boss.damage * 1.25),
-            player,
-            callbacks,
-            onPlayerDamaged,
-            onPlayerRevived,
-            ENEMY_DISPLAY_NAMES[boss.kind],
-          );
-        }
-        callbacks.onScreenShake(0.3);
-        callbacks.onSpawnFx('synergy_burst', {
-          x: state.targetX,
-          z: state.targetZ,
-          radius: r,
-          color:
-            boss.kind === 'boss_garmadon'
-              ? '#a855f7'
-              : boss.kind === 'boss_pythor'
-                ? '#a3e635'
-                : '#dc2626',
-        });
-
-        // 加满都魔王冲击波附带 8 向暗影弹
-        if (boss.kind === 'boss_garmadon') {
-          this.spawnRadialProjectiles(
-            boss.x,
-            boss.z,
-            8,
-            10.5,
-            Math.round(boss.damage * 0.85),
-            '#a855f7',
-          );
-        }
-
-        state.phase = 'chase';
-        boss.attackCooldown = 2.6;
-      }
-      return;
-    }
-
-    if (state.phase === 'windup_charge') {
-      boss.vx = 0;
-      boss.vz = 0;
-      state.phaseTimer -= dt;
-      if (state.phaseTimer <= 0) {
-        state.phase = 'charging';
-        state.phaseTimer = 0.65;
-      }
-      return;
-    }
-
-    if (state.phase === 'charging') {
-      const spd = 15.5 * chillFactor;
-      boss.vx = (boss.chargeDirX ?? dirX) * spd;
-      boss.vz = (boss.chargeDirZ ?? dirZ) * spd;
-      boss.x += boss.vx * dt;
-      boss.z += boss.vz * dt;
-      state.phaseTimer -= dt;
-      if (state.phaseTimer <= 0) {
-        state.phase = 'chase';
-        boss.attackCooldown = 2.5;
-      }
-      return;
-    }
-
-    if (state.phase === 'whirlwind') {
-      const spd = boss.speed * 1.45 * chillFactor;
-      boss.vx = dirX * spd;
-      boss.vz = dirZ * spd;
-      boss.x += boss.vx * dt;
-      boss.z += boss.vz * dt;
-
-      state.whirlTick -= dt;
-      if (state.whirlTick <= 0) {
-        state.whirlTick = 0.45;
-        callbacks.onSpawnFx('spinjitzu', {
-          x: boss.x,
-          z: boss.z,
-          radius: 3.4,
-          color: '#18181b',
-          accentColor: '#a855f7',
-        });
-        if (dist <= 3.5) {
-          this.applyDamageToPlayer(
-            Math.round(boss.damage * 0.75),
-            player,
-            callbacks,
-            onPlayerDamaged,
-            onPlayerRevived,
-            ENEMY_DISPLAY_NAMES[boss.kind],
-          );
-        }
-      }
-
-      state.phaseTimer -= dt;
-      if (state.phaseTimer <= 0) {
-        state.phase = 'chase';
-        boss.attackCooldown = 2.8;
-      }
-      return;
-    }
-
-    // 2. 追击移动与技能触发决策
-    const chaseSpd = boss.speed * chillFactor;
-    boss.vx = dirX * chaseSpd;
-    boss.vz = dirZ * chaseSpd;
-    boss.x += boss.vx * dt;
-    boss.z += boss.vz * dt;
-
-    if (boss.attackCooldown > 0) return;
-
-    const step = state.skillStep % 3;
-    state.skillStep += 1;
-
     if (boss.kind === 'boss_pythor') {
-      if (step === 0) {
-        // 毒液扇形弹幕
-        state.phaseText = '毒液扇形弹幕！';
-        const baseAngle = Math.atan2(dirX, dirZ);
-        for (let i = -2; i <= 2; i++) {
-          const a = baseAngle + i * 0.22;
-          const spd = 10.5;
-          const vx = Math.sin(a) * spd;
-          const vz = Math.cos(a) * spd;
-          this.projectiles.push({
-            x: boss.x,
-            z: boss.z,
-            vx,
-            vz,
-            radius: 0.45,
-            damage: Math.round(boss.damage * 0.85),
-            life: 2.0,
-            color: '#a3e635',
-            sourceName: ENEMY_DISPLAY_NAMES.boss_pythor,
-          });
-          callbacks.onSpawnFx('enemy_projectile', {
-            x: boss.x,
-            z: boss.z,
-            dirX: Math.sin(a),
-            dirZ: Math.cos(a),
-            speed: spd,
-            life: 2.0,
-            color: '#a3e635',
-          });
-        }
-        boss.attackCooldown = 2.4;
-      } else if (step === 1) {
-        // 毒雾突袭预警爆破
-        state.phase = 'windup_aoe';
-        state.phaseTimer = 0.8;
-        state.targetX = player.x;
-        state.targetZ = player.z;
-        state.aoeRadius = 4.2;
-        state.phaseText = '蛇怪毒爆锁定！';
-        callbacks.onSpawnFx('warn_circle', {
-          x: state.targetX,
-          z: state.targetZ,
-          radius: state.aoeRadius,
-          duration: 0.8,
-          color: '#a3e635',
-        });
-      } else {
-        state.phaseText = '蛇怪大军围剿！';
-        this.summonMinionsAround(boss.x, boss.z, 'serpentine', 4, boss.maxHp / 5600, boss.damage / 32);
-        boss.attackCooldown = 2.6;
-      }
-    } else {
-      // boss_garmadon
-      if (step === 0) {
-        // 暗影冲击波 + 环形暗影弹
-        state.phase = 'windup_aoe';
-        state.phaseTimer = 0.95;
-        state.targetX = boss.x;
-        state.targetZ = boss.z;
-        state.aoeRadius = 6.2;
-        state.phaseText = '暗影冲击波蓄力！';
-        callbacks.onSpawnFx('warn_circle', {
-          x: boss.x,
-          z: boss.z,
-          radius: state.aoeRadius,
-          duration: 0.95,
-          color: '#a855f7',
-        });
-      } else if (step === 1) {
-        // 四武器毁灭旋风
-        state.phase = 'whirlwind';
-        state.phaseTimer = 2.4;
-        state.whirlTick = 0.1;
-        state.phaseText = '四武器毁灭旋风！';
-        callbacks.onBanner('加满都发动「四武器毁灭旋风」注意走位！', '#a855f7');
-      } else {
-        // 暗影精英召唤
-        state.phaseText = '暗影军团降临！';
-        this.summonMinionsAround(boss.x, boss.z, 'shadow_elite', 2, boss.maxHp / 11500, boss.damage / 42);
-        boss.attackCooldown = 3.0;
-      }
+      this.updatePythorBehavior(
+        boss,
+        state,
+        dt,
+        chillFactor,
+        player,
+        callbacks,
+        onPlayerDamaged,
+        onPlayerRevived,
+        onPerfectDodge,
+        onBossTransform,
+      );
+      return;
+    }
+
+    if (boss.kind === 'boss_garmadon') {
+      this.updateGarmadonBehavior(
+        boss,
+        state,
+        dt,
+        chillFactor,
+        player,
+        callbacks,
+        onPlayerDamaged,
+        onPlayerRevived,
+        onPerfectDodge,
+        onBossTransform,
+      );
     }
   }
 
@@ -1290,6 +1262,7 @@ export class EnemyManager {
             ENEMY_DISPLAY_NAMES.boss_samukai,
           );
         }
+        callbacks.onPlaySfx('samukai_slash');
         callbacks.onScreenShake(0.35);
         callbacks.onSpawnFx('blood_pillar', {
           x: state.targetX,
@@ -1319,6 +1292,7 @@ export class EnemyManager {
         state.phase = 'charging';
         state.phaseTimer = 0.62;
         state.chargeTrailTimer = 0.14;
+        callbacks.onPlaySfx('samukai_charge');
       }
       return;
     }
@@ -1375,6 +1349,7 @@ export class EnemyManager {
       state.targetZ = player.z;
       state.aoeRadius = 5.2;
       state.phaseText = state.stage === 3 ? '猩红二连血雷天降！' : '血雷陨石天降蓄力！';
+      callbacks.onPlaySfx('samukai_leap');
       callbacks.onSpawnFx('warn_circle', {
         x: state.targetX,
         z: state.targetZ,
@@ -1470,6 +1445,788 @@ export class EnemyManager {
     );
   }
 
+  private spawnBossStructures(
+    boss: EnemyState,
+    state: BossRuntimeState,
+    kind: 'blood_totem' | 'fang_altar' | 'shadow_pillar',
+    count: number,
+    radius: number,
+    reduction: number,
+    color: string,
+    fxKind: string,
+    bannerText: string,
+    world: WorldQuery,
+    callbacks: CombatCallbacks,
+    elementTags?: ElementType[],
+  ): void {
+    state.hadTotemsAlive = true;
+    state.totemAttackTimer = 2.0;
+    boss.damageReduction = reduction;
+
+    const baseBossHp = BOSSES[boss.kind as 'boss_samukai' | 'boss_pythor' | 'boss_garmadon'].baseHp;
+    const hpScale = Math.max(0.85, boss.maxHp / baseBossHp);
+
+    for (let i = 0; i < count; i++) {
+      const a = (i * Math.PI * 2) / count + 0.35;
+      const rawX = boss.x + Math.cos(a) * radius;
+      const rawZ = boss.z + Math.sin(a) * radius;
+      const res = world.resolveMovement(rawX, rawZ, 1.0);
+      const pos = world.clampToArena(res.x, res.z, 2.5);
+      const s = this.spawnEnemy(kind, pos.x, pos.z, hpScale, 1.0, false);
+      s.ownerBossId = boss.id;
+      if (elementTags && elementTags[i]) {
+        s.elementTag = elementTags[i];
+      }
+      callbacks.onSpawnFx(fxKind, {
+        x: s.x,
+        z: s.z,
+        radius: 2.2,
+        color: s.elementTag ? ELEMENT_COLORS[s.elementTag] : color,
+      });
+    }
+
+    callbacks.onPlaySfx('boss_spawn');
+    callbacks.onScreenShake(0.5);
+    callbacks.onBanner(bannerText, color);
+  }
+
+  private monitorBossStructures(
+    boss: EnemyState,
+    state: BossRuntimeState,
+    dt: number,
+    kind: 'fang_altar' | 'shadow_pillar',
+    reduction: number,
+    linkColor: string,
+    vulnSec: number,
+    healPctPerSec: number,
+    breakBanner: string,
+    player: PlayerState,
+    callbacks: CombatCallbacks,
+  ): boolean {
+    if (!state.hadTotemsAlive) return false;
+
+    const aliveList = this.enemies.filter(
+      (e) => e.kind === kind && e.ownerBossId === boss.id && e.hp > 0,
+    );
+    if (aliveList.length > 0) {
+      boss.damageReduction = reduction;
+      if (healPctPerSec > 0) {
+        boss.hp = Math.min(boss.maxHp, boss.hp + boss.maxHp * healPctPerSec * dt);
+      }
+
+      state.totemLinkFxTimer -= dt;
+      if (state.totemLinkFxTimer <= 0) {
+        state.totemLinkFxTimer = 0.48;
+        for (const s of aliveList) {
+          callbacks.onSpawnFx('lightning', {
+            x: s.x,
+            z: s.z,
+            tx: boss.x,
+            tz: boss.z,
+            color: s.elementTag ? ELEMENT_COLORS[s.elementTag] : linkColor,
+          });
+        }
+      }
+
+      state.totemAttackTimer -= dt;
+      if (state.totemAttackTimer <= 0) {
+        state.totemAttackTimer = 2.65;
+        const shooter = aliveList[Math.floor(Math.random() * aliveList.length)];
+        const sColor = shooter.elementTag ? ELEMENT_COLORS[shooter.elementTag] : linkColor;
+        this.scheduleBloodStrike(
+          player.x + (Math.random() - 0.5) * 1.6,
+          player.z + (Math.random() - 0.5) * 1.6,
+          2.8,
+          0.9,
+          Math.round(boss.damage * 0.82),
+          ENEMY_DISPLAY_NAMES[kind],
+          callbacks,
+          kind === 'fang_altar' ? 'venom_pillar' : 'shadow_pillar',
+          sColor,
+        );
+      }
+      return false;
+    }
+
+    // 全部结构被击碎 -> 解除减伤 + 破防眩晕 + 高额易伤！
+    state.hadTotemsAlive = false;
+    boss.damageReduction = 0;
+    boss.vulnTimer = vulnSec;
+    boss.visualY = 0;
+    boss.stealthAlpha = 1.0;
+    state.phase = 'chase';
+    this.activeDodgePrompt = null;
+    this.stunTimers.set(boss.id, kind === 'shadow_pillar' ? 3.5 : 3.0);
+    callbacks.onPlaySfx('totem_break');
+    callbacks.onScreenShake(0.72);
+    callbacks.onSpawnFx('shockwave', {
+      x: boss.x,
+      z: boss.z,
+      radius: 8.0,
+      duration: 0.65,
+      color: '#fde047',
+    });
+    callbacks.onBanner(breakBanner, '#fde047');
+    return true;
+  }
+
+  // ------------------------------------------------------------------
+  // 派梭 (Pythor) 专属三阶段「阿纳康德莱毒王」重做 AI
+  // ------------------------------------------------------------------
+
+  private updatePythorBehavior(
+    boss: EnemyState,
+    state: BossRuntimeState,
+    dt: number,
+    chillFactor: number,
+    player: PlayerState,
+    callbacks: CombatCallbacks,
+    onPlayerDamaged: (info: PlayerDamageInfo) => void,
+    onPlayerRevived: () => void,
+    onPerfectDodge?: () => void,
+    onBossTransform?: (evt: BossTransformEvent) => void,
+  ): void {
+    const hpRatio = boss.hp / Math.max(1, boss.maxHp);
+
+    // 1. 形态变换触发（70% -> 蛇族毒牙祭坛；35% -> 白化阿纳康德莱毒王）
+    if (!state.p2Triggered && hpRatio <= 0.7 && onBossTransform) {
+      state.p2Triggered = true;
+      boss.invulnerable = true;
+      boss.stealthAlpha = 1.0;
+      boss.visualY = 0;
+      boss.vx = 0;
+      boss.vz = 0;
+      this.activeDodgePrompt = null;
+      onBossTransform({
+        bossId: boss.id,
+        bossKind: 'boss_pythor',
+        stage: 2,
+        x: boss.x,
+        z: boss.z,
+        bossName: BOSSES.boss_pythor.name,
+        formTitle: '🐍 觉醒 · 蛇族毒牙圣坛开启！',
+        subtitle: '召唤 3 座毒牙祭坛庇护并持续回血，全破后重创破防！',
+        accentColor: '#a3e635',
+      });
+      return;
+    }
+
+    if (!state.p3Triggered && state.p2Triggered && hpRatio <= 0.35 && onBossTransform) {
+      state.p3Triggered = true;
+      boss.invulnerable = true;
+      boss.stealthAlpha = 1.0;
+      boss.visualY = 0;
+      boss.vx = 0;
+      boss.vz = 0;
+      this.activeDodgePrompt = null;
+      onBossTransform({
+        bossId: boss.id,
+        bossKind: 'boss_pythor',
+        stage: 3,
+        x: boss.x,
+        z: boss.z,
+        bossName: BOSSES.boss_pythor.name,
+        formTitle: '👑 褪鳞蜕变 · 白化阿纳康德莱毒王！',
+        subtitle: '移速暴涨 · 二连光学隐身扑咬 · 高频大吞噬者震波',
+        accentColor: '#e879f9',
+      });
+      return;
+    }
+
+    // 2. 祭坛庇护监控
+    if (
+      this.monitorBossStructures(
+        boss,
+        state,
+        dt,
+        'fang_altar',
+        0.65,
+        '#a3e635',
+        6.0,
+        0.006,
+        '💥 毒牙祭坛全破！派梭破防眩晕 3 秒，承受全伤害 ×1.4！',
+        player,
+        callbacks,
+      )
+    ) {
+      return;
+    }
+
+    const dx = player.x - boss.x;
+    const dz = player.z - boss.z;
+    const dist = Math.hypot(dx, dz) || 0.001;
+    const dirX = dx / dist;
+    const dirZ = dz / dist;
+    const cdMult = state.stage === 3 ? 0.7 : 1.0;
+
+    // 3. 招式状态机
+    if (state.phase === 'stealth_stalk') {
+      boss.stealthAlpha = 0.16;
+      const spd = boss.speed * 1.75 * chillFactor;
+      const sx = state.targetX - boss.x;
+      const sz = state.targetZ - boss.z;
+      const sDist = Math.hypot(sx, sz) || 0.001;
+      boss.vx = (sx / sDist) * spd;
+      boss.vz = (sz / sDist) * spd;
+      boss.x += boss.vx * dt;
+      boss.z += boss.vz * dt;
+
+      state.phaseTimer -= dt;
+      if (state.phaseTimer <= 0 || sDist < 1.3) {
+        state.phase = 'ambush_strike';
+        state.phaseTimer = 0.45;
+        state.targetX = player.x;
+        state.targetZ = player.z;
+        state.aoeRadius = 4.4;
+        boss.stealthAlpha = 1.0;
+        state.phaseText = '破隐剧毒扑咬！';
+        callbacks.onSpawnFx('warn_circle', {
+          x: boss.x,
+          z: boss.z,
+          radius: state.aoeRadius,
+          duration: 0.45,
+          color: state.stage === 3 ? '#e879f9' : '#a3e635',
+        });
+      }
+      return;
+    }
+
+    if (state.phase === 'ambush_strike') {
+      boss.vx = 0;
+      boss.vz = 0;
+      boss.stealthAlpha = 1.0;
+      state.phaseTimer -= dt;
+      if (state.phaseTimer <= 0) {
+        const pdx = player.x - boss.x;
+        const pdz = player.z - boss.z;
+        if (pdx * pdx + pdz * pdz <= (state.aoeRadius + 0.4) ** 2) {
+          this.applyDamageToPlayer(
+            Math.round(boss.damage * 1.25),
+            player,
+            callbacks,
+            onPlayerDamaged,
+            onPlayerRevived,
+            ENEMY_DISPLAY_NAMES.boss_pythor,
+          );
+        }
+        callbacks.onPlaySfx('pythor_ambush');
+        callbacks.onScreenShake(0.38);
+        callbacks.onSpawnFx('venom_pillar', {
+          x: boss.x,
+          z: boss.z,
+          radius: state.aoeRadius,
+          color: state.stage === 3 ? '#e879f9' : '#a3e635',
+        });
+        this.spawnRadialProjectiles(
+          boss.x,
+          boss.z,
+          state.stage === 3 ? 10 : 6,
+          10.8,
+          Math.round(boss.damage * 0.78),
+          state.stage === 3 ? '#e879f9' : '#a3e635',
+        );
+
+        state.ambushCountLeft -= 1;
+        if (state.ambushCountLeft > 0) {
+          const angle = Math.random() * Math.PI * 2;
+          state.phase = 'stealth_stalk';
+          state.phaseTimer = 0.75;
+          state.targetX = player.x + Math.cos(angle) * 4.5;
+          state.targetZ = player.z + Math.sin(angle) * 4.5;
+          state.phaseText = '白化毒王 · 二连隐身潜行！';
+          callbacks.onPlaySfx('pythor_stealth');
+        } else {
+          state.phase = 'chase';
+          boss.attackCooldown = 1.75 * cdMult;
+        }
+      }
+      return;
+    }
+
+    if (state.phase === 'windup_aoe') {
+      boss.vx = 0;
+      boss.vz = 0;
+      state.phaseTimer -= dt;
+      if (state.phaseTimer <= 0) {
+        const pdx = player.x - state.targetX;
+        const pdz = player.z - state.targetZ;
+        if (pdx * pdx + pdz * pdz <= (state.aoeRadius + 0.45) ** 2) {
+          this.applyDamageToPlayer(
+            Math.round(boss.damage * 1.15),
+            player,
+            callbacks,
+            onPlayerDamaged,
+            onPlayerRevived,
+            ENEMY_DISPLAY_NAMES.boss_pythor,
+          );
+        }
+        callbacks.onPlaySfx('pythor_venom');
+        callbacks.onScreenShake(0.32);
+        callbacks.onSpawnFx('venom_pillar', {
+          x: state.targetX,
+          z: state.targetZ,
+          radius: state.aoeRadius,
+          color: '#a3e635',
+        });
+        state.phase = 'chase';
+        boss.attackCooldown = 1.8 * cdMult;
+      }
+      return;
+    }
+
+    if (state.phase === 'windup_screen_pulse') {
+      boss.vx = 0;
+      boss.vz = 0;
+      boss.stealthAlpha = 1.0;
+      state.phaseTimer -= dt;
+      const ratio = 1 - Math.max(0, state.phaseTimer / Math.max(0.01, state.phaseMaxTimer));
+      boss.visualY = Math.min(4.2, ratio * 5.2);
+      this.activeDodgePrompt = {
+        title: '🐍 大吞噬者毒蚀震波即将爆发！请立刻闪避！',
+        keyHint: '按 [Space / Shift] 瞬步躲避',
+        timeLeftSec: Math.max(0, state.phaseTimer),
+        maxSec: state.phaseMaxTimer,
+        color: '#a3e635',
+      };
+
+      if (state.phaseTimer <= 0) {
+        boss.visualY = 0;
+        this.activeDodgePrompt = null;
+        callbacks.onPlaySfx('pythor_devourer');
+        callbacks.onScreenShake(0.8);
+        callbacks.onSpawnFx('screen_pulse', {
+          x: boss.x,
+          z: boss.z,
+          radius: 30,
+          color: state.stage === 3 ? '#e879f9' : '#a3e635',
+        });
+
+        if (player.isDashing || player.invulnTimer > 0) {
+          onPerfectDodge?.();
+        } else {
+          this.applyDamageToPlayer(
+            Math.round(boss.damage * 1.42),
+            player,
+            callbacks,
+            onPlayerDamaged,
+            onPlayerRevived,
+            `${ENEMY_DISPLAY_NAMES.boss_pythor} · 大吞噬者震波`,
+          );
+        }
+
+        state.phase = 'chase';
+        boss.attackCooldown = 2.0 * cdMult;
+      }
+      return;
+    }
+
+    // 4. 追击移动与出招循环
+    boss.stealthAlpha = 1.0;
+    boss.visualY = 0;
+    const chaseSpd = boss.speed * chillFactor;
+    boss.vx = dirX * chaseSpd;
+    boss.vz = dirZ * chaseSpd;
+    boss.x += boss.vx * dt;
+    boss.z += boss.vz * dt;
+
+    if (boss.attackCooldown > 0) return;
+
+    const cycleMod = state.stage >= 2 ? 4 : 3;
+    const step = state.skillStep % cycleMod;
+    state.skillStep += 1;
+
+    if (step === 0) {
+      const flankAngle = Math.atan2(dirZ, dirX) + Math.PI + (Math.random() - 0.5) * 1.4;
+      state.phase = 'stealth_stalk';
+      state.phaseTimer = 0.9;
+      state.ambushCountLeft = state.stage === 3 ? 2 : 1;
+      state.targetX = player.x + Math.cos(flankAngle) * 4.5;
+      state.targetZ = player.z + Math.sin(flankAngle) * 4.5;
+      state.phaseText = '光学隐身潜行绕后！';
+      callbacks.onPlaySfx('pythor_stealth');
+    } else if (step === 1) {
+      state.phaseText = '阿纳康德莱毒液齐射！';
+      callbacks.onPlaySfx('pythor_venom');
+      const baseAngle = Math.atan2(dirX, dirZ);
+      const venomColor = state.stage === 3 ? '#e879f9' : '#a3e635';
+      for (let i = -3; i <= 3; i++) {
+        const a = baseAngle + i * 0.2;
+        const spd = 11.2;
+        this.projectiles.push({
+          x: boss.x,
+          z: boss.z,
+          vx: Math.sin(a) * spd,
+          vz: Math.cos(a) * spd,
+          radius: 0.45,
+          damage: Math.round(boss.damage * 0.85),
+          life: 2.1,
+          color: venomColor,
+          sourceName: ENEMY_DISPLAY_NAMES.boss_pythor,
+        });
+        callbacks.onSpawnFx('enemy_projectile', {
+          x: boss.x,
+          z: boss.z,
+          dirX: Math.sin(a),
+          dirZ: Math.cos(a),
+          speed: spd,
+          life: 2.1,
+          color: venomColor,
+        });
+      }
+      boss.attackCooldown = 1.75 * cdMult;
+    } else if (step === 2) {
+      state.phase = 'windup_aoe';
+      state.phaseTimer = 0.8;
+      state.targetX = player.x + player.vx * 0.35;
+      state.targetZ = player.z + player.vz * 0.35;
+      state.aoeRadius = 4.6;
+      state.phaseText = '剧毒腐液池锁定！';
+      callbacks.onSpawnFx('warn_circle', {
+        x: state.targetX,
+        z: state.targetZ,
+        radius: state.aoeRadius,
+        duration: 0.8,
+        color: '#a3e635',
+      });
+    } else {
+      state.phase = 'windup_screen_pulse';
+      state.phaseMaxTimer = 1.35;
+      state.phaseTimer = 1.35;
+      state.phaseText = '🐍 大吞噬者震波蓄力！快按 Space 闪避！';
+      if (player.dashCooldown > 0.75) {
+        player.dashCooldown = 0.75;
+      }
+      callbacks.onPlaySfx('dodge_warn');
+      callbacks.onSpawnFx('warn_circle', {
+        x: boss.x,
+        z: boss.z,
+        radius: 6.2,
+        duration: 1.35,
+        color: '#a3e635',
+      });
+      callbacks.onBanner(
+        '🐍 派梭引动全屏【大吞噬者毒蚀震波】！快按 [Space] 瞬步闪避！',
+        '#bef264',
+      );
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 加满都魔王 (Lord Garmadon) 专属三阶段「四武器 & 鬼族真身」重做 AI
+  // ------------------------------------------------------------------
+
+  private updateGarmadonBehavior(
+    boss: EnemyState,
+    state: BossRuntimeState,
+    dt: number,
+    chillFactor: number,
+    player: PlayerState,
+    callbacks: CombatCallbacks,
+    onPlayerDamaged: (info: PlayerDamageInfo) => void,
+    onPlayerRevived: () => void,
+    onPerfectDodge?: () => void,
+    onBossTransform?: (evt: BossTransformEvent) => void,
+  ): void {
+    const hpRatio = boss.hp / Math.max(1, boss.maxHp);
+
+    // 1. 形态变换触发（70% -> 四元素暗影结界；35% -> 鬼族暗影真身 Oni Garmadon）
+    if (!state.p2Triggered && hpRatio <= 0.7 && onBossTransform) {
+      state.p2Triggered = true;
+      boss.invulnerable = true;
+      boss.visualY = 0;
+      boss.vx = 0;
+      boss.vz = 0;
+      this.activeDodgePrompt = null;
+      onBossTransform({
+        bossId: boss.id,
+        bossKind: 'boss_garmadon',
+        stage: 2,
+        x: boss.x,
+        z: boss.z,
+        bossName: BOSSES.boss_garmadon.name,
+        formTitle: '⚔ 觉醒 · 四元素暗影共鸣结界！',
+        subtitle: '召唤火/雷/冰/土四柱庇护 75% 减伤，击碎四柱触发极高易伤！',
+        accentColor: '#a855f7',
+      });
+      return;
+    }
+
+    if (!state.p3Triggered && state.p2Triggered && hpRatio <= 0.35 && onBossTransform) {
+      state.p3Triggered = true;
+      boss.invulnerable = true;
+      boss.visualY = 0;
+      boss.vx = 0;
+      boss.vz = 0;
+      this.activeDodgePrompt = null;
+      onBossTransform({
+        bossId: boss.id,
+        bossKind: 'boss_garmadon',
+        stage: 3,
+        x: boss.x,
+        z: boss.z,
+        bossName: BOSSES.boss_garmadon.name,
+        formTitle: '👹 终极觉醒 · 鬼族暗影真身 (Oni)！',
+        subtitle: '体型巨化 · 四黄金武器齐发 · 高频暗影毁灭新星来袭！',
+        accentColor: '#c084fc',
+      });
+      return;
+    }
+
+    // 2. 四元素暗影柱监控
+    if (
+      this.monitorBossStructures(
+        boss,
+        state,
+        dt,
+        'shadow_pillar',
+        0.75,
+        '#a855f7',
+        7.0,
+        0,
+        '💥 四元素暗影柱全破！加满都破防眩晕 3.5 秒，承受全伤害 ×1.45！',
+        player,
+        callbacks,
+      )
+    ) {
+      return;
+    }
+
+    // 3. P3 鬼族真身期间周期性暗影雷落
+    if (state.stage === 3 && state.phase !== 'windup_screen_pulse') {
+      state.p3StrikeTimer -= dt;
+      if (state.p3StrikeTimer <= 0) {
+        state.p3StrikeTimer = 3.0;
+        this.scheduleBloodStrike(
+          player.x + player.vx * 0.3,
+          player.z + player.vz * 0.3,
+          3.0,
+          0.85,
+          Math.round(boss.damage * 0.92),
+          ENEMY_DISPLAY_NAMES.boss_garmadon,
+          callbacks,
+          'shadow_pillar',
+          '#a855f7',
+        );
+      }
+    }
+
+    const dx = player.x - boss.x;
+    const dz = player.z - boss.z;
+    const dist = Math.hypot(dx, dz) || 0.001;
+    const dirX = dx / dist;
+    const dirZ = dz / dist;
+    const cdMult = state.stage === 3 ? 0.65 : 1.0;
+
+    // 4. 招式进行中状态机
+    if (state.phase === 'windup_aoe') {
+      boss.vx = 0;
+      boss.vz = 0;
+      state.phaseTimer -= dt;
+      if (state.phaseTimer <= 0) {
+        const pdx = player.x - state.targetX;
+        const pdz = player.z - state.targetZ;
+        if (pdx * pdx + pdz * pdz <= (state.aoeRadius + 0.55) ** 2) {
+          this.applyDamageToPlayer(
+            Math.round(boss.damage * 1.25),
+            player,
+            callbacks,
+            onPlayerDamaged,
+            onPlayerRevived,
+            ENEMY_DISPLAY_NAMES.boss_garmadon,
+          );
+        }
+
+        const wIdx = state.weaponIndex % 4;
+        if (wIdx === 0) {
+          callbacks.onPlaySfx('garmadon_fire');
+          callbacks.onSpawnFx('shadow_pillar', { x: state.targetX, z: state.targetZ, radius: state.aoeRadius, color: '#ff6b35' });
+        } else if (wIdx === 1) {
+          callbacks.onPlaySfx('garmadon_lightning');
+          callbacks.onSpawnFx('lightning', { x: boss.x, z: boss.z, tx: state.targetX, tz: state.targetZ, color: '#60a5fa' });
+        } else if (wIdx === 2) {
+          callbacks.onPlaySfx('garmadon_ice');
+          this.spawnRadialProjectiles(boss.x, boss.z, 8, 11.0, Math.round(boss.damage * 0.8), '#38bdf8');
+        } else {
+          callbacks.onPlaySfx('garmadon_earth');
+          callbacks.onSpawnFx('quake', { x: state.targetX, z: state.targetZ, radius: state.aoeRadius + 1.2, color: '#f59e0b' });
+        }
+
+        if (state.stage === 3) {
+          const colors = ['#ff6b35', '#60a5fa', '#38bdf8', '#f59e0b'];
+          for (let i = 0; i < 12; i++) {
+            const a = (i * Math.PI * 2) / 12;
+            const c = colors[i % 4];
+            this.projectiles.push({
+              x: boss.x,
+              z: boss.z,
+              vx: Math.sin(a) * 11.4,
+              vz: Math.cos(a) * 11.4,
+              radius: 0.44,
+              damage: Math.round(boss.damage * 0.82),
+              life: 2.3,
+              color: c,
+              sourceName: ENEMY_DISPLAY_NAMES.boss_garmadon,
+            });
+          }
+        }
+
+        callbacks.onScreenShake(0.45);
+        state.phase = 'chase';
+        boss.attackCooldown = 1.7 * cdMult;
+      }
+      return;
+    }
+
+    if (state.phase === 'whirlwind') {
+      const spd = boss.speed * (state.stage === 3 ? 1.65 : 1.48) * chillFactor;
+      boss.vx = dirX * spd;
+      boss.vz = dirZ * spd;
+      boss.x += boss.vx * dt;
+      boss.z += boss.vz * dt;
+
+      state.whirlTick -= dt;
+      if (state.whirlTick <= 0) {
+        state.whirlTick = 0.42;
+        const whirlR = state.stage === 3 ? 4.3 : 3.6;
+        callbacks.onSpawnFx('spinjitzu', {
+          x: boss.x,
+          z: boss.z,
+          radius: whirlR,
+          color: '#18181b',
+          accentColor: '#a855f7',
+        });
+        if (dist <= whirlR + 0.2) {
+          this.applyDamageToPlayer(
+            Math.round(boss.damage * 0.78),
+            player,
+            callbacks,
+            onPlayerDamaged,
+            onPlayerRevived,
+            ENEMY_DISPLAY_NAMES.boss_garmadon,
+          );
+        }
+      }
+
+      state.phaseTimer -= dt;
+      if (state.phaseTimer <= 0) {
+        state.phase = 'chase';
+        boss.attackCooldown = 1.9 * cdMult;
+      }
+      return;
+    }
+
+    if (state.phase === 'windup_screen_pulse') {
+      boss.vx = 0;
+      boss.vz = 0;
+      state.phaseTimer -= dt;
+      const ratio = 1 - Math.max(0, state.phaseTimer / Math.max(0.01, state.phaseMaxTimer));
+      boss.visualY = Math.min(6.5, ratio * 7.8);
+      this.activeDodgePrompt = {
+        title: '🌑 暗影毁灭新星即将引爆！请立刻闪避！',
+        keyHint: '按 [Space / Shift] 瞬步躲避',
+        timeLeftSec: Math.max(0, state.phaseTimer),
+        maxSec: state.phaseMaxTimer,
+        color: '#a855f7',
+      };
+
+      if (state.phaseTimer <= 0) {
+        boss.visualY = 0;
+        this.activeDodgePrompt = null;
+        callbacks.onPlaySfx('garmadon_nova');
+        callbacks.onScreenShake(0.95);
+        callbacks.onSpawnFx('screen_pulse', {
+          x: boss.x,
+          z: boss.z,
+          radius: 32,
+          color: '#a855f7',
+        });
+
+        if (player.isDashing || player.invulnTimer > 0) {
+          onPerfectDodge?.();
+        } else {
+          this.applyDamageToPlayer(
+            Math.round(boss.damage * 1.45),
+            player,
+            callbacks,
+            onPlayerDamaged,
+            onPlayerRevived,
+            `${ENEMY_DISPLAY_NAMES.boss_garmadon} · 暗影毁灭新星`,
+          );
+        }
+
+        state.phase = 'chase';
+        boss.attackCooldown = 1.85 * cdMult;
+      }
+      return;
+    }
+
+    // 5. 追击与出招循环
+    boss.visualY = 0;
+    const chaseSpd = boss.speed * chillFactor;
+    boss.vx = dirX * chaseSpd;
+    boss.vz = dirZ * chaseSpd;
+    boss.x += boss.vx * dt;
+    boss.z += boss.vz * dt;
+
+    if (boss.attackCooldown > 0) return;
+
+    const cycleMod = state.stage >= 2 ? 3 : 2;
+    const step = state.skillStep % cycleMod;
+    state.skillStep += 1;
+
+    if (step === 0) {
+      const wIdx = state.weaponIndex % 4;
+      state.weaponIndex += 1;
+      const weaponTitles = [
+        '🔥 黄金烈焰剑爆破！',
+        '⚡ 黄金雷电双节棍重击！',
+        '❄ 黄金寒冰手里剑星环！',
+        '🪨 黄金裂震巨镰地震！',
+      ];
+      const weaponColors = ['#ff6b35', '#60a5fa', '#38bdf8', '#f59e0b'];
+      state.phase = 'windup_aoe';
+      state.phaseTimer = 0.85;
+      state.targetX = wIdx === 1 ? player.x : boss.x;
+      state.targetZ = wIdx === 1 ? player.z : boss.z;
+      state.aoeRadius = state.stage === 3 ? 6.6 : 5.8;
+      state.phaseText = state.stage === 3 ? '四黄金武器暗影齐发蓄力！' : weaponTitles[wIdx];
+      callbacks.onSpawnFx('warn_circle', {
+        x: state.targetX,
+        z: state.targetZ,
+        radius: state.aoeRadius,
+        duration: 0.85,
+        color: weaponColors[wIdx],
+      });
+    } else if (step === 1) {
+      state.phase = 'whirlwind';
+      state.phaseTimer = 2.3;
+      state.whirlTick = 0.1;
+      state.phaseText = '暗影毁灭旋风！';
+      callbacks.onPlaySfx('garmadon_whirl');
+      callbacks.onBanner('🌀 加满都发动「暗影毁灭旋风」注意拉扯走位！', '#a855f7');
+    } else {
+      state.phase = 'windup_screen_pulse';
+      state.phaseMaxTimer = 1.35;
+      state.phaseTimer = 1.35;
+      state.phaseText = '🌑 暗影毁灭新星蓄力！快按 Space 闪避！';
+      if (player.dashCooldown > 0.75) {
+        player.dashCooldown = 0.75;
+      }
+      callbacks.onPlaySfx('dodge_warn');
+      callbacks.onSpawnFx('warn_circle', {
+        x: boss.x,
+        z: boss.z,
+        radius: 6.8,
+        duration: 1.35,
+        color: '#a855f7',
+      });
+      callbacks.onBanner(
+        '🌑 加满都蓄力全屏【暗影毁灭新星】！抓准时机按 [Space] 瞬步闪避！',
+        '#e879f9',
+      );
+    }
+  }
+
   private scheduleBloodStrike(
     x: number,
     z: number,
@@ -1478,6 +2235,8 @@ export class EnemyManager {
     damage: number,
     sourceName: string,
     callbacks: CombatCallbacks,
+    fxKind = 'blood_pillar',
+    color = '#ef4444',
   ): void {
     this.pendingStrikes.push({
       x,
@@ -1486,13 +2245,15 @@ export class EnemyManager {
       timer: delaySec,
       damage,
       sourceName,
+      fxKind,
+      color,
     });
     callbacks.onSpawnFx('warn_circle', {
       x,
       z,
       radius,
       duration: delaySec,
-      color: '#ef4444',
+      color,
     });
   }
 
@@ -1508,13 +2269,13 @@ export class EnemyManager {
       s.timer -= dt;
       if (s.timer <= 0) {
         this.pendingStrikes.splice(i, 1);
-        callbacks.onPlaySfx('blood_thunder');
+        callbacks.onPlaySfx(s.fxKind === 'venom_pillar' ? 'pythor_venom' : 'blood_thunder');
         callbacks.onScreenShake(0.24);
-        callbacks.onSpawnFx('blood_pillar', {
+        callbacks.onSpawnFx(s.fxKind ?? 'blood_pillar', {
           x: s.x,
           z: s.z,
           radius: s.radius,
-          color: '#ef4444',
+          color: s.color ?? '#ef4444',
         });
 
         const dx = player.x - s.x;

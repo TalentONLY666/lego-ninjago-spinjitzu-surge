@@ -36,6 +36,8 @@ import { disposeLegoTextures } from './lego/textures';
 import { StorageManager } from './storage';
 import type {
   BossKind,
+  BossTransformEvent,
+  BossTransformHudState,
   CinematicRequest,
   CinematicSlotId,
   CombatCallbacks,
@@ -79,6 +81,8 @@ const ENEMY_BRICK_COLORS: Record<EnemyKind, string> = {
   shadow_elite: '#7c3aed',
   treasure_goblin: '#facc15',
   blood_totem: '#ef4444',
+  fang_altar: '#a3e635',
+  shadow_pillar: '#a855f7',
   boss_samukai: '#f87171',
   boss_pythor: '#a855f7',
   boss_garmadon: '#3f3f46',
@@ -173,6 +177,11 @@ export class GameEngine {
   private playerHitFlashTimer = 0;
   private perfectDodgeBoostTimer = 0;
   private nextDamageFloatId = 900000;
+  private bossTransformFreeze: {
+    evt: BossTransformEvent;
+    timer: number;
+    duration: number;
+  } | null = null;
 
   // 主循环句柄
   private rafId: number | null = null;
@@ -380,6 +389,7 @@ export class GameEngine {
     this.shakeIntensity = 0;
     this.playerHitFlashTimer = 0;
     this.perfectDodgeBoostTimer = 0;
+    this.bossTransformFreeze = null;
     this.devCheatUsedThisRun = false;
     this.devGodMode = false;
     this.uiManager.setDevGodMode(false);
@@ -897,6 +907,10 @@ export class GameEngine {
       this.showBanner('🛠️ 当前场上没有存活 Boss，请先召唤 Boss', '#fca5a5');
       return;
     }
+    if (boss.invulnerable) {
+      this.showBanner('⚡ Boss 正在无敌形态蜕变中，请待变身结束', '#38bdf8');
+      return;
+    }
     this.devCheatUsedThisRun = true;
     const dmg = Math.max(1, Math.round(boss.maxHp * 0.35));
     boss.hp = Math.max(1, boss.hp - dmg);
@@ -1033,6 +1047,12 @@ export class GameEngine {
       return;
     }
 
+    // 形态变换 1.25s 全局短暂时停（冻结小怪/弹幕/计时，双方无敌 + 镜头聚焦特写）
+    if (this.bossTransformFreeze) {
+      this.stepBossTransformFreeze(dt);
+      return;
+    }
+
     // ------------------ 进行中核心更新 ------------------
     this.elapsedSec += dt;
 
@@ -1143,6 +1163,7 @@ export class GameEngine {
       (info) => this.handlePlayerDamaged(info),
       () => {},
       () => this.handlePerfectDodge(),
+      (evt) => this.startBossTransformFreeze(evt),
     );
 
     // 若玩家死亡且无复活次数 -> 结算失败
@@ -1324,6 +1345,17 @@ export class GameEngine {
   private syncEnemyRigs(dt: number): void {
     const aliveIds = new Set<number>();
 
+    const elementColors: Record<ElementType, string> = {
+      fire: '#ff6b35',
+      lightning: '#60a5fa',
+      ice: '#38bdf8',
+      earth: '#f59e0b',
+      energy: '#4ade80',
+      wind: '#34d399',
+      water: '#22d3ee',
+      gold: '#facc15',
+    };
+
     for (const e of this.enemyManager.enemies) {
       if (e.hp <= 0) continue;
       aliveIds.add(e.id);
@@ -1344,7 +1376,13 @@ export class GameEngine {
         speed > 0.15
           ? Math.atan2(e.vx, e.vz)
           : Math.atan2(this.player.x - e.x, this.player.z - e.z);
-      rig.update(dt, speed, facing, e.flashTimer, e.chillTimer, e.burnTimer);
+      const isTransforming = this.bossTransformFreeze?.evt.bossId === e.id;
+      rig.update(dt, speed, facing, e.flashTimer, e.chillTimer, e.burnTimer, {
+        stealthAlpha: e.stealthAlpha,
+        transformStage: e.transformStage,
+        isTransforming,
+        elementColor: e.elementTag ? elementColors[e.elementTag] : undefined,
+      });
     }
 
     for (const [id, rig] of this.enemyRigs.entries()) {
@@ -1529,6 +1567,119 @@ export class GameEngine {
     this.uiManager.spawnDamageNumber(evt, this.camera, w, h);
   }
 
+  private startBossTransformFreeze(evt: BossTransformEvent): void {
+    this.bossTransformFreeze = {
+      evt,
+      timer: 1.25,
+      duration: 1.25,
+    };
+    this.player.invulnTimer = Math.max(this.player.invulnTimer, 1.85);
+    this.soundEngine.playSfx('boss_transform');
+    this.triggerScreenShake(0.6);
+    this.fxSystem.spawnSkillFx('shadow_pillar', {
+      x: evt.x,
+      z: evt.z,
+      radius: 5.5,
+      color: evt.accentColor,
+    });
+    this.syncHudSnapshot();
+  }
+
+  private stepBossTransformFreeze(dt: number): void {
+    const freeze = this.bossTransformFreeze;
+    if (!freeze) return;
+
+    freeze.timer -= dt;
+    const progress = Math.max(0, Math.min(1, 1 - freeze.timer / freeze.duration));
+    this.player.invulnTimer = Math.max(this.player.invulnTimer, 1.0);
+
+    // P3 蜕变在时停中段即可在特写镜头下实时展现外观切换
+    const boss = this.enemyManager.enemies.find((e) => e.id === freeze.evt.bossId);
+    if (boss) {
+      boss.invulnerable = true;
+      if (freeze.evt.stage === 3 && progress >= 0.42) {
+        boss.transformStage = 3;
+      }
+    }
+
+    // 相机焦点丝滑推近 Boss 展示变身，末尾回归原玩家视角
+    const focusX = boss?.x ?? freeze.evt.x;
+    const focusZ = boss?.z ?? freeze.evt.z;
+    const zoomWeight =
+      progress < 0.25
+        ? progress / 0.25
+        : progress > 0.78
+          ? (1 - progress) / 0.22
+          : 1;
+    const tx = this.player.x + (focusX - this.player.x) * zoomWeight;
+    const tz = this.player.z + (focusZ - this.player.z) * zoomWeight;
+    const baseDist = BASE_CAMERA_DISTANCE * this.currentCamZoom;
+    const dist = baseDist + (13.5 - baseDist) * zoomWeight;
+
+    this.camTargetX += (tx - this.camTargetX) * Math.min(1, dt * 12);
+    this.camTargetZ += (tz - this.camTargetZ) * Math.min(1, dt * 12);
+    this.camera.position.set(
+      this.camTargetX,
+      dist * (0.84 - 0.3 * zoomWeight),
+      this.camTargetZ + dist * (0.58 + 0.12 * zoomWeight),
+    );
+    this.camera.lookAt(this.camTargetX, 0.65 + 1.1 * zoomWeight, this.camTargetZ);
+
+    this.syncPlayerRig(dt);
+    this.syncEnemyRigs(dt);
+    this.world.update(dt, focusX, focusZ);
+    this.fxSystem.update(dt);
+
+    if (freeze.timer <= 0) {
+      // 结束瞬间：震退周围小怪与贴脸玩家拉开安全距离，落地新阶段机制
+      for (const e of this.enemyManager.enemies) {
+        if (e.isBoss || e.hp <= 0) continue;
+        const dx = e.x - focusX;
+        const dz = e.z - focusZ;
+        const d = Math.hypot(dx, dz) || 0.01;
+        if (d < 8.5) {
+          const push = this.world.clampToArena(
+            focusX + (dx / d) * 9.0,
+            focusZ + (dz / d) * 9.0,
+            1.0,
+          );
+          e.x = push.x;
+          e.z = push.z;
+        }
+      }
+      const pdx = this.player.x - focusX;
+      const pdz = this.player.z - focusZ;
+      const pDist = Math.hypot(pdx, pdz) || 0.01;
+      if (pDist < 5.5) {
+        const safe = this.world.resolveMovement(
+          focusX + (pdx / pDist) * 5.8,
+          focusZ + (pdz / pDist) * 5.8,
+          0.6,
+        );
+        const clamped = this.world.clampToArena(safe.x, safe.z, 1.0);
+        this.player.x = clamped.x;
+        this.player.z = clamped.z;
+      }
+      this.player.invulnTimer = Math.max(this.player.invulnTimer, 0.9);
+      this.fxSystem.spawnSkillFx('shockwave', {
+        x: focusX,
+        z: focusZ,
+        radius: 8.0,
+        duration: 0.45,
+        color: freeze.evt.accentColor,
+      });
+      this.bossTransformFreeze = null;
+      this.enemyManager.completeBossTransform(
+        freeze.evt.bossId,
+        freeze.evt.stage,
+        this.world,
+        this.combatCallbacks,
+      );
+    }
+
+    this.syncHudSnapshot();
+  }
+
   private handleSynergyTriggered(id: SynergyId): void {
     this.soundEngine.playSfx('synergy');
     this.triggerScreenShake(id === 'quake_pull' ? 0.25 : 0.16);
@@ -1565,10 +1716,14 @@ export class GameEngine {
     this.recentKillsInZone += 1;
     this.recentKillsDecayTimer = 2.5;
 
-    // 充能 Q 键旋风术（击碎血雷图腾额外充能 +15% 并掉治愈茶碗）
-    const chargeAmt = enemy.isBoss ? 36 : enemy.kind === 'blood_totem' ? 15 : enemy.isElite ? 12 : 4;
+    // 充能 Q 键旋风术（击碎图腾/祭坛/暗影柱额外充能 +15% 并掉治愈茶碗）
+    const isStruct =
+      enemy.kind === 'blood_totem' ||
+      enemy.kind === 'fang_altar' ||
+      enemy.kind === 'shadow_pillar';
+    const chargeAmt = enemy.isBoss ? 36 : isStruct ? 15 : enemy.isElite ? 12 : 4;
     this.combatSystem.addCharge(this.player, chargeAmt);
-    if (enemy.kind === 'blood_totem') {
+    if (isStruct) {
       this.soundEngine.playSfx('totem_break');
       this.spawnPickup('heal', 18, enemy.x, enemy.z);
     }
@@ -1990,6 +2145,21 @@ export class GameEngine {
     const isLowHp =
       this.player.hp > 0 && this.player.hp / Math.max(1, this.player.maxHp) <= 0.3;
 
+    const bossTransform: BossTransformHudState | null = this.bossTransformFreeze
+      ? {
+          bossName: this.bossTransformFreeze.evt.bossName,
+          formTitle: this.bossTransformFreeze.evt.formTitle,
+          subtitle: this.bossTransformFreeze.evt.subtitle,
+          accentColor: this.bossTransformFreeze.evt.accentColor,
+          progress01:
+            1 -
+            Math.max(
+              0,
+              this.bossTransformFreeze.timer / this.bossTransformFreeze.duration,
+            ),
+        }
+      : null;
+
     const snapshot: HudSnapshot = {
       phase: this.phase,
       mode: this.mode,
@@ -2010,6 +2180,7 @@ export class GameEngine {
       support: this.supportSystem.getState(),
       boss: this.enemyManager.getActiveBossHud(),
       dodgePrompt: this.enemyManager.getActiveDodgePrompt(),
+      bossTransform,
       nearbyFacility,
       facilities: this.facilityManager.getStates(),
       minimapEnemies,

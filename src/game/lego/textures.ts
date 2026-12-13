@@ -326,12 +326,12 @@ export function getEnemyFaceTexture(kind: EnemyKind): THREE.CanvasTexture {
       return;
     }
 
-    if (kind === 'blood_totem') {
-      ctx.fillStyle = '#18181b';
+    if (kind === 'blood_totem' || kind === 'fang_altar' || kind === 'shadow_pillar') {
+      ctx.fillStyle = kind === 'fang_altar' ? '#3b0764' : '#18181b';
       ctx.fillRect(0, 0, w, h);
-      ctx.fillStyle = '#ef4444';
+      ctx.fillStyle = kind === 'fang_altar' ? '#a3e635' : kind === 'shadow_pillar' ? '#a855f7' : '#ef4444';
       ctx.fillRect(cx - 28, cy - 22, 56, 12);
-      ctx.fillStyle = '#fca5a5';
+      ctx.fillStyle = '#f8fafc';
       ctx.fillRect(cx - 12, cy - 18, 24, 5);
       return;
     }

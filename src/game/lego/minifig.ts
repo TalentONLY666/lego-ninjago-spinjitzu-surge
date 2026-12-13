@@ -20,6 +20,13 @@ export interface LegoCharacterRig {
   setFlash(flashing: boolean): void;
 }
 
+export interface LegoEnemyVisualExtra {
+  stealthAlpha?: number;
+  transformStage?: 1 | 2 | 3;
+  isTransforming?: boolean;
+  elementColor?: string;
+}
+
 export interface LegoEnemyRig {
   group: THREE.Group;
   update(
@@ -29,6 +36,7 @@ export interface LegoEnemyRig {
     flashTimer: number,
     chillTimer: number,
     burnTimer: number,
+    extra?: LegoEnemyVisualExtra,
   ): void;
 }
 
@@ -513,6 +521,8 @@ export function createLegoEnemyMesh(kind: EnemyKind): LegoEnemyRig {
     shadow_elite: { main: '#2e1065', accent: '#c084fc', dark: '#09090b', scale: 1.24 },
     treasure_goblin: { main: '#fef08a', accent: '#f59e0b', dark: '#78350f', scale: 1.05 },
     blood_totem: { main: '#1e1b2e', accent: '#ef4444', dark: '#09090b', scale: 1.15 },
+    fang_altar: { main: '#3b0764', accent: '#a3e635', dark: '#18181b', scale: 1.15 },
+    shadow_pillar: { main: '#18181b', accent: '#a855f7', dark: '#09090b', scale: 1.2 },
     boss_samukai: { main: '#f8fafc', accent: '#ef4444', dark: '#7f1d1d', scale: 2.0 },
     boss_pythor: { main: '#7c3aed', accent: '#a3e635', dark: '#3b0764', scale: 2.05 },
     boss_garmadon: { main: '#18181b', accent: '#a855f7', dark: '#09090b', scale: 2.3 },
@@ -521,36 +531,58 @@ export function createLegoEnemyMesh(kind: EnemyKind): LegoEnemyRig {
   const pal = palette[kind];
   bodyRoot.scale.setScalar(pal.scale);
 
-  const mainMat = getEnemyMat(`${kind}_main`, pal.main, 0.45, 0.15);
-  const accentMat = getEnemyMat(
-    `${kind}_accent`,
-    pal.accent,
-    0.3,
-    0.35,
-    undefined,
-    isBoss ||
-      kind === 'stone_charger' ||
-      kind === 'shadow_elite' ||
-      kind === 'treasure_goblin' ||
-      kind === 'blood_totem'
-      ? pal.accent
-      : undefined,
-    kind === 'boss_samukai'
-      ? 0.52
-      : isBoss || kind === 'blood_totem'
-        ? 0.36
-        : kind === 'treasure_goblin'
-          ? 0.35
-          : 0.15,
-  );
-  const darkMat = getEnemyMat(`${kind}_dark`, pal.dark, 0.55, 0.2);
-  const faceMat = getEnemyMat(
-    `${kind}_face`,
-    '#ffffff',
-    0.35,
-    0.05,
-    getEnemyFaceTexture(kind),
-  );
+  // 派梭使用独立克隆材质以安全支持光学隐身透明与 P3 白化蜕变；其余复用共享材质
+  const useIsolatedBossMats = kind === 'boss_pythor' || kind === 'shadow_pillar';
+  const mainMat = useIsolatedBossMats
+    ? new THREE.MeshStandardMaterial({ color: pal.main, roughness: 0.45, metalness: 0.15 })
+    : getEnemyMat(`${kind}_main`, pal.main, 0.45, 0.15);
+  const accentMat = useIsolatedBossMats
+    ? new THREE.MeshStandardMaterial({
+        color: pal.accent,
+        roughness: 0.3,
+        metalness: 0.35,
+        emissive: pal.accent,
+        emissiveIntensity: 0.42,
+      })
+    : getEnemyMat(
+        `${kind}_accent`,
+        pal.accent,
+        0.3,
+        0.35,
+        undefined,
+        isBoss ||
+          kind === 'stone_charger' ||
+          kind === 'shadow_elite' ||
+          kind === 'treasure_goblin' ||
+          kind === 'blood_totem' ||
+          kind === 'fang_altar'
+          ? pal.accent
+          : undefined,
+        kind === 'boss_samukai'
+          ? 0.52
+          : isBoss || kind === 'blood_totem' || kind === 'fang_altar'
+            ? 0.36
+            : kind === 'treasure_goblin'
+              ? 0.35
+              : 0.15,
+      );
+  const darkMat = useIsolatedBossMats
+    ? new THREE.MeshStandardMaterial({ color: pal.dark, roughness: 0.55, metalness: 0.2 })
+    : getEnemyMat(`${kind}_dark`, pal.dark, 0.55, 0.2);
+  const faceMat = useIsolatedBossMats
+    ? new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        roughness: 0.35,
+        metalness: 0.05,
+        map: getEnemyFaceTexture(kind),
+      })
+    : getEnemyMat(
+        `${kind}_face`,
+        '#ffffff',
+        0.35,
+        0.05,
+        getEnemyFaceTexture(kind),
+      );
 
   // 记录需要切换受击/冰冻/灼烧状态的网格
   const stateMeshes: THREE.Mesh[] = [];
@@ -559,38 +591,53 @@ export function createLegoEnemyMesh(kind: EnemyKind): LegoEnemyRig {
     stateMeshes.push(mesh);
   };
 
-  // 专属分支：血雷图腾（黑红乐高塔身 + 悬浮猩红雷晶 + 地面血雷光环）
-  if (kind === 'blood_totem') {
+  // 专属分支：血雷图腾 / 蛇族毒牙祭坛 / 四元素暗影柱
+  if (kind === 'blood_totem' || kind === 'fang_altar' || kind === 'shadow_pillar') {
     const basePlinth = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.62, 0.72, 0.28, 8),
+      new THREE.CylinderGeometry(0.64, 0.75, 0.28, 8),
       darkMat,
     );
     basePlinth.position.y = 0.14;
     registerMesh(basePlinth, darkMat);
 
     const pillar = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.32, 0.44, 1.45, 8),
+      kind === 'shadow_pillar'
+        ? new THREE.BoxGeometry(0.68, 1.55, 0.68)
+        : new THREE.CylinderGeometry(0.32, 0.44, 1.45, 8),
       mainMat,
     );
-    pillar.position.y = 0.95;
+    pillar.position.y = 0.96;
     registerMesh(pillar, mainMat);
 
     const collar = new THREE.Mesh(
       new THREE.CylinderGeometry(0.46, 0.46, 0.18, 8),
       accentMat,
     );
-    collar.position.y = 1.65;
+    collar.position.y = 1.68;
     registerMesh(collar, accentMat);
 
     const crystal = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.42, 0),
+      new THREE.OctahedronGeometry(0.44, 0),
       accentMat,
     );
-    crystal.position.y = 2.25;
+    crystal.position.y = 2.3;
     registerMesh(crystal, accentMat);
 
+    if (kind === 'fang_altar') {
+      const fangGeo = new THREE.ConeGeometry(0.11, 0.62, 6);
+      const fangL = new THREE.Mesh(fangGeo, accentMat);
+      fangL.position.set(-0.34, 1.75, 0);
+      fangL.rotation.z = 0.28;
+      const fangR = new THREE.Mesh(fangGeo, accentMat);
+      fangR.position.set(0.34, 1.75, 0);
+      fangR.rotation.z = -0.28;
+      registerMesh(fangL, accentMat);
+      registerMesh(fangR, accentMat);
+      bodyRoot.add(fangL, fangR);
+    }
+
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.74, 0.06, 6, 20),
+      new THREE.TorusGeometry(0.76, 0.06, 6, 20),
       accentMat,
     );
     ring.rotation.x = Math.PI * 0.5;
@@ -602,14 +649,21 @@ export function createLegoEnemyMesh(kind: EnemyKind): LegoEnemyRig {
 
     let totemClock = Math.random() * Math.PI * 2;
     let totemVisState: 'normal' | 'flash' | 'chill' | 'burn' = 'normal';
+    let lastElemColor = '';
 
     return {
       group,
-      update(dt, _speed, _facing, flashTimer, chillTimer, burnTimer) {
+      update(dt, _speed, _facing, flashTimer, chillTimer, burnTimer, extra) {
         totemClock += dt * 4.2;
-        crystal.position.y = 2.25 + Math.sin(totemClock) * 0.16;
+        crystal.position.y = 2.3 + Math.sin(totemClock) * 0.16;
         crystal.rotation.y += dt * 3.4;
         ring.rotation.z += dt * 2.2;
+
+        if (kind === 'shadow_pillar' && extra?.elementColor && extra.elementColor !== lastElemColor) {
+          lastElemColor = extra.elementColor;
+          accentMat.color.set(extra.elementColor);
+          accentMat.emissive.set(extra.elementColor);
+        }
 
         const nextState: 'normal' | 'flash' | 'chill' | 'burn' =
           flashTimer > 0
@@ -738,6 +792,21 @@ export function createLegoEnemyMesh(kind: EnemyKind): LegoEnemyRig {
     bodyRoot.add(cape);
   }
   let samukaiAuraRing: THREE.Mesh | null = null;
+  let pythorAuraRing: THREE.Mesh | null = null;
+  let garmadonAuraRing: THREE.Mesh | null = null;
+
+  if (kind === 'boss_pythor') {
+    pythorAuraRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.68, 0.045, 6, 22),
+      accentMat,
+    );
+    pythorAuraRing.rotation.x = Math.PI * 0.5;
+    pythorAuraRing.position.y = 0.08;
+    pythorAuraRing.visible = false;
+    registerMesh(pythorAuraRing, accentMat);
+    bodyRoot.add(pythorAuraRing);
+  }
+
   if (kind === 'boss_samukai') {
     // 贴近 MP4 战将造型：暗红平顶战盔 + 额前红晶 + 脚底猩红能量雷环
     const helmet = new THREE.Mesh(
@@ -791,6 +860,15 @@ export function createLegoEnemyMesh(kind: EnemyKind): LegoEnemyRig {
     cape.rotation.x = 0.2;
     registerMesh(cape, accentMat);
     bodyRoot.add(cape);
+
+    garmadonAuraRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.75, 0.05, 6, 24),
+      accentMat,
+    );
+    garmadonAuraRing.rotation.x = Math.PI * 0.5;
+    garmadonAuraRing.position.y = 0.09;
+    registerMesh(garmadonAuraRing, accentMat);
+    bodyRoot.add(garmadonAuraRing);
   } else if (kind === 'treasure_goblin') {
     // 黄金盗宝骷髅背后背着显眼的乐高黄金宝箱
     const chestBox = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.42, 0.4), accentMat);
@@ -866,13 +944,19 @@ export function createLegoEnemyMesh(kind: EnemyKind): LegoEnemyRig {
 
   let phase = Math.random() * Math.PI * 2;
   let currentVisualState: 'normal' | 'flash' | 'chill' | 'burn' = 'normal';
+  let bleachedApplied = false;
+  let currentScaleMult = 1.0;
 
   return {
     group,
-    update(dt, speed, facing, flashTimer, chillTimer, burnTimer) {
+    update(dt, speed, facing, flashTimer, chillTimer, burnTimer, extra) {
       group.rotation.y = facing;
 
-      const animSpeed = speed > 0.1 ? 6 + speed * 1.1 : 2.5;
+      const animSpeed = extra?.isTransforming
+        ? 14
+        : speed > 0.1
+          ? 6 + speed * 1.1
+          : 2.5;
       phase += dt * animSpeed;
 
       const swing = speed > 0.1 ? Math.sin(phase) * 0.55 : Math.sin(phase) * 0.08;
@@ -887,8 +971,11 @@ export function createLegoEnemyMesh(kind: EnemyKind): LegoEnemyRig {
 
       armPivots.forEach((pivot, idx) => {
         const sign = idx % 2 === 0 ? -1 : 1;
-        if (kind === 'boss_samukai' && group.position.y > 0.35) {
-          // 升空蓄力时四臂高举张开，还原 MP4 血雷悬空蓄力姿态
+        if (
+          extra?.isTransforming ||
+          (kind === 'boss_samukai' && group.position.y > 0.35)
+        ) {
+          // 升空蓄力或形态蜕变时张开手臂仰天咆哮
           pivot.rotation.x = -1.25;
           pivot.rotation.z = sign * 0.72;
         } else {
@@ -903,7 +990,49 @@ export function createLegoEnemyMesh(kind: EnemyKind): LegoEnemyRig {
         samukaiAuraRing.scale.setScalar(pulse);
       }
 
-      bodyRoot.position.y = speed > 0.1 ? Math.abs(Math.cos(phase)) * 0.05 : 0;
+      // 派梭：光学隐身透明 + P3 褪鳞白化蜕变
+      if (kind === 'boss_pythor') {
+        const targetAlpha = extra?.stealthAlpha ?? 1.0;
+        const isTransparent = targetAlpha < 0.99;
+        for (const mat of [mainMat, accentMat, darkMat, faceMat]) {
+          if (mat.transparent !== isTransparent) {
+            mat.transparent = isTransparent;
+            mat.needsUpdate = true;
+          }
+          mat.opacity = targetAlpha;
+        }
+        if (extra?.transformStage === 3 && !bleachedApplied) {
+          bleachedApplied = true;
+          mainMat.color.set('#f8fafc');
+          darkMat.color.set('#cbd5e1');
+          accentMat.color.set('#e879f9');
+          accentMat.emissive.set('#d946ef');
+          if (pythorAuraRing) pythorAuraRing.visible = true;
+        }
+        if (pythorAuraRing && pythorAuraRing.visible) {
+          pythorAuraRing.rotation.z += dt * 3.8;
+        }
+        const targetMult = extra?.transformStage === 3 ? 1.12 : 1.0;
+        currentScaleMult += (targetMult - currentScaleMult) * Math.min(1, dt * 6);
+        bodyRoot.scale.setScalar(pal.scale * currentScaleMult);
+      }
+
+      // 加满都：P3 鬼族暗影真身 (Oni Garmadon) 体型与鬼环扩增
+      if (kind === 'boss_garmadon') {
+        const targetMult = extra?.transformStage === 3 ? 1.28 : 1.0;
+        currentScaleMult += (targetMult - currentScaleMult) * Math.min(1, dt * 6);
+        bodyRoot.scale.setScalar(pal.scale * currentScaleMult);
+        if (garmadonAuraRing) {
+          garmadonAuraRing.rotation.z += dt * (extra?.transformStage === 3 ? 6.5 : 3.2);
+          garmadonAuraRing.scale.setScalar(extra?.transformStage === 3 ? 1.22 : 1.0);
+        }
+      }
+
+      bodyRoot.position.y = extra?.isTransforming
+        ? 0.35 + Math.abs(Math.sin(phase * 0.8)) * 0.25
+        : speed > 0.1
+          ? Math.abs(Math.cos(phase)) * 0.05
+          : 0;
 
       // 切换受击闪白 / 冰冻 / 灼烧状态材质（仅状态切换时写入）
       const nextState: 'normal' | 'flash' | 'chill' | 'burn' =

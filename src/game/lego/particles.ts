@@ -491,8 +491,12 @@ export class LegoFxSystem {
       return;
     }
 
-    // 5.6 血雷天降垂直雷柱 + 碎石飞溅
-    if (fxType === 'blood_pillar') {
+    // 5.6 血雷天降 / 毒蚀震柱 / 暗影柱垂直光柱 + 碎石飞溅
+    if (
+      fxType === 'blood_pillar' ||
+      fxType === 'venom_pillar' ||
+      fxType === 'shadow_pillar'
+    ) {
       const fxGroup = new THREE.Group();
       fxGroup.position.set(x, 0.08, z);
 
@@ -508,7 +512,7 @@ export class LegoFxSystem {
       pillar.scale.set(radius * 0.36, 1.35, radius * 0.36);
 
       const ringMat = new THREE.MeshBasicMaterial({
-        color: '#fca5a5',
+        color: '#fef08a',
         transparent: true,
         opacity: 0.92,
         side: THREE.DoubleSide,
@@ -519,8 +523,13 @@ export class LegoFxSystem {
       fxGroup.add(pillar, wave);
       this.root.add(fxGroup);
 
-      this.spawnBrickBurst(x, z, '#7f1d1d', 16);
-      this.spawnBrickBurst(x, z, color, 8);
+      this.spawnBrickBurst(
+        x,
+        z,
+        fxType === 'venom_pillar' ? '#581c87' : fxType === 'shadow_pillar' ? '#18181b' : '#7f1d1d',
+        14,
+      );
+      this.spawnBrickBurst(x, z, color, 10);
 
       this.activeFxList.push({
         kind: 'blood_pillar',

@@ -280,6 +280,48 @@ export class SoundEngine {
       case 'totem_break':
         this.playTotemBreak(ctx, t);
         break;
+      case 'boss_transform':
+        this.playBossTransform(ctx, t);
+        break;
+      case 'samukai_leap':
+        this.playSamukaiLeap(ctx, t);
+        break;
+      case 'samukai_charge':
+        this.playSamukaiCharge(ctx, t);
+        break;
+      case 'samukai_slash':
+        this.playSamukaiSlash(ctx, t);
+        break;
+      case 'pythor_stealth':
+        this.playPythorStealth(ctx, t);
+        break;
+      case 'pythor_ambush':
+        this.playPythorAmbush(ctx, t);
+        break;
+      case 'pythor_venom':
+        this.playPythorVenom(ctx, t);
+        break;
+      case 'pythor_devourer':
+        this.playPythorDevourer(ctx, t);
+        break;
+      case 'garmadon_fire':
+        this.playGarmadonFire(ctx, t);
+        break;
+      case 'garmadon_lightning':
+        this.playGarmadonLightning(ctx, t);
+        break;
+      case 'garmadon_ice':
+        this.playGarmadonIce(ctx, t);
+        break;
+      case 'garmadon_earth':
+        this.playGarmadonEarth(ctx, t);
+        break;
+      case 'garmadon_whirl':
+        this.playGarmadonWhirl(ctx, t);
+        break;
+      case 'garmadon_nova':
+        this.playGarmadonNova(ctx, t);
+        break;
       case 'victory':
         this.playVictory(ctx, t);
         break;
@@ -792,6 +834,102 @@ export class SoundEngine {
     this.playNoiseBurst(ctx, t, 0.2, 2200, 0.26);
     this.playTone(ctx, this.sfxGain, 'triangle', 523.25, 783.99, t + 0.04, 0.22, 0.22);
     this.playTone(ctx, this.sfxGain, 'sine', 1046.5, 1318.5, t + 0.14, 0.26, 0.18);
+  }
+
+  private playBossTransform(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    // 时停聚能低频抽吸 + 觉醒震鸣和弦
+    this.playTone(ctx, this.sfxGain, 'sawtooth', 95, 420, t, 0.65, 0.18);
+    this.playNoiseSweep(ctx, t + 0.15, 0.5, 420, 2600, 0.2);
+    this.playTaikoHit(ctx, this.sfxGain, t + 0.68, 0.55, 140, 34);
+    this.playTone(ctx, this.sfxGain, 'triangle', 440, 220, t + 0.7, 0.45, 0.22);
+  }
+
+  private playSamukaiLeap(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    this.playNoiseSweep(ctx, t, 0.32, 320, 1900, 0.22);
+    this.playTone(ctx, this.sfxGain, 'sawtooth', 180, 620, t, 0.28, 0.16);
+  }
+
+  private playSamukaiCharge(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    this.playNoiseSweep(ctx, t, 0.28, 1200, 420, 0.24);
+    this.playTone(ctx, this.sfxGain, 'square', 340, 150, t, 0.24, 0.14);
+  }
+
+  private playSamukaiSlash(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    this.playNoiseBurst(ctx, t, 0.16, 2800, 0.25);
+    this.playTone(ctx, this.sfxGain, 'sawtooth', 520, 160, t, 0.18, 0.17);
+  }
+
+  private playPythorStealth(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    // 光学隐身相位淡出 + 蛇嘶声
+    this.playNoiseSweep(ctx, t, 0.35, 3600, 900, 0.22);
+    this.playTone(ctx, this.sfxGain, 'sine', 960, 420, t, 0.32, 0.12);
+  }
+
+  private playPythorAmbush(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    // 破隐毒牙扑咬尖啸
+    this.playTone(ctx, this.sfxGain, 'sawtooth', 880, 260, t, 0.22, 0.2);
+    this.playNoiseBurst(ctx, t + 0.03, 0.18, 1800, 0.24);
+  }
+
+  private playPythorVenom(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    // 酸液喷溅气泡感
+    this.playNoiseSweep(ctx, t, 0.24, 900, 2600, 0.2);
+    this.playTone(ctx, this.sfxGain, 'triangle', 460, 740, t + 0.04, 0.14, 0.14);
+  }
+
+  private playPythorDevourer(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    // 大吞噬者全屏毒蚀震波低吼
+    this.playTaikoHit(ctx, this.sfxGain, t, 0.6, 110, 28);
+    this.playTone(ctx, this.sfxGain, 'sawtooth', 240, 58, t, 0.48, 0.24);
+    this.playNoiseSweep(ctx, t, 0.45, 2200, 240, 0.26);
+  }
+
+  private playGarmadonFire(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    this.playNoiseSweep(ctx, t, 0.38, 320, 1450, 0.28);
+    this.playTone(ctx, this.sfxGain, 'sawtooth', 220, 110, t, 0.26, 0.18);
+  }
+
+  private playGarmadonLightning(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    this.playNoiseBurst(ctx, t, 0.18, 3400, 0.28);
+    this.playTone(ctx, this.sfxGain, 'square', 1320, 420, t, 0.16, 0.18);
+    this.playTone(ctx, this.sfxGain, 'square', 980, 260, t + 0.08, 0.16, 0.15);
+  }
+
+  private playGarmadonIce(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    [1380, 1720, 2080].forEach((f, idx) => {
+      if (!this.sfxGain) return;
+      this.playTone(ctx, this.sfxGain, 'sine', f, f * 0.9, t + idx * 0.035, 0.16, 0.14);
+    });
+  }
+
+  private playGarmadonEarth(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    this.playTaikoHit(ctx, this.sfxGain, t, 0.55, 118, 30);
+    this.playNoiseBurst(ctx, t + 0.05, 0.28, 360, 0.3);
+  }
+
+  private playGarmadonWhirl(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    this.playNoiseSweep(ctx, t, 0.5, 280, 1200, 0.24);
+    this.playTone(ctx, this.sfxGain, 'sawtooth', 160, 280, t, 0.42, 0.16);
+  }
+
+  private playGarmadonNova(ctx: AudioContext, t: number): void {
+    if (!this.sfxGain) return;
+    this.playTaikoHit(ctx, this.sfxGain, t, 0.72, 145, 26);
+    this.playTone(ctx, this.sfxGain, 'sawtooth', 320, 42, t, 0.55, 0.26);
+    this.playNoiseSweep(ctx, t + 0.04, 0.52, 2800, 180, 0.28);
   }
 
   private playVictory(ctx: AudioContext, t: number): void {

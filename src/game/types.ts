@@ -87,6 +87,8 @@ export type EnemyKind =
   | 'shadow_elite'
   | 'treasure_goblin'
   | 'blood_totem'
+  | 'fang_altar'
+  | 'shadow_pillar'
   | 'boss_samukai'
   | 'boss_pythor'
   | 'boss_garmadon';
@@ -414,6 +416,30 @@ export interface EnemyState {
   damageReduction?: number;
   vulnTimer?: number;
   ownerBossId?: number;
+  invulnerable?: boolean;
+  stealthAlpha?: number;
+  transformStage?: 1 | 2 | 3;
+  elementTag?: ElementType;
+}
+
+export interface BossTransformEvent {
+  bossId: number;
+  bossKind: BossKind;
+  stage: 2 | 3;
+  x: number;
+  z: number;
+  bossName: string;
+  formTitle: string;
+  subtitle: string;
+  accentColor: string;
+}
+
+export interface BossTransformHudState {
+  bossName: string;
+  formTitle: string;
+  subtitle: string;
+  accentColor: string;
+  progress01: number;
 }
 
 export interface DodgePromptHudState {
@@ -590,6 +616,7 @@ export interface HudSnapshot {
   support: SupportState | null;
   boss: BossHudState | null;
   dodgePrompt?: DodgePromptHudState | null;
+  bossTransform?: BossTransformHudState | null;
   nearbyFacility: FacilityState | null;
   facilities: FacilityState[];
   minimapEnemies: MinimapEnemyDot[];
