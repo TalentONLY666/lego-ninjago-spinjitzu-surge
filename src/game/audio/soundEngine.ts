@@ -1,5 +1,5 @@
 // ============================================================
-// Web Audio API 程序化乐高音效与东方五声音阶 BGM 引擎
+// Web Audio API 程序化音效与动态战斗配乐
 // ============================================================
 
 import type { GameSettings } from '../types';
@@ -26,94 +26,467 @@ const PENTATONIC_SCALE = {
   C6: 1046.5,
 } as const;
 
-/** 32 步东方五声音阶古风战斗主旋律（0 表示休止） */
-const BGM_MELODY: readonly number[] = [
-  PENTATONIC_SCALE.E5,
-  0,
-  PENTATONIC_SCALE.G5,
-  PENTATONIC_SCALE.E5,
-  PENTATONIC_SCALE.D5,
-  PENTATONIC_SCALE.C5,
-  PENTATONIC_SCALE.D5,
-  0,
-  PENTATONIC_SCALE.A4,
-  PENTATONIC_SCALE.C5,
-  PENTATONIC_SCALE.D5,
-  PENTATONIC_SCALE.E5,
-  PENTATONIC_SCALE.G5,
-  0,
-  PENTATONIC_SCALE.E5,
-  PENTATONIC_SCALE.D5,
+export type BgmTrackId = 'normal' | 'boss_samukai' | 'boss_pythor' | 'boss_garmadon';
+export type BgmIntensity = 1 | 2 | 3;
 
-  PENTATONIC_SCALE.C5,
-  PENTATONIC_SCALE.D5,
-  PENTATONIC_SCALE.E5,
-  PENTATONIC_SCALE.G5,
-  PENTATONIC_SCALE.A5,
-  0,
-  PENTATONIC_SCALE.G5,
-  PENTATONIC_SCALE.E5,
-  PENTATONIC_SCALE.D5,
-  PENTATONIC_SCALE.E5,
-  PENTATONIC_SCALE.C5,
-  PENTATONIC_SCALE.A4,
-  PENTATONIC_SCALE.G4,
-  0,
-  PENTATONIC_SCALE.A4,
-  PENTATONIC_SCALE.C5,
+// public/ 由 Vite 挂载到站点基址，兼容部署在子目录的构建。
+const PUBLIC_AUDIO_SLOTS: Record<BgmTrackId, string> = {
+  normal: 'audio/bgm_normal.mp3',
+  boss_samukai: 'audio/bgm_boss_samukai.mp3',
+  boss_pythor: 'audio/bgm_boss_pythor.mp3',
+  boss_garmadon: 'audio/bgm_boss_garmadon.mp3',
+};
+// 先将文件放入 public/audio/，再按文件名填入如 { 'bgm_normal.mp3': true }。
+// 删除文件时同步移除对应项；未明确启用的槽位绝不创建 Audio 或发送探测请求。
+const AVAILABLE_AUDIO_FILES: Partial<Record<string, boolean>> = {};
+
+const FADE_SECONDS = 0.72;
+// 以十六分音符为一步。6/8 用等值四分音符速度记谱，分组为 6 + 6 步。
+const SCORE_CLOCK = {
+  normal:        { beats: 4, bpm: [154, 154, 154] },
+  boss_samukai:  { beats: 3, bpm: [108, 120, 132] },
+  boss_pythor:   { beats: 3, bpm: [126, 138, 150] },
+  boss_garmadon: { beats: 4, bpm: [88, 96, 108] },
+} as const;
+
+// 原创乐句：每行一小节，[起始步, MIDI 音高, 时值步数]，留白让鼓和伴奏回答。
+type Phrase = readonly (readonly [number, number, number][])[];
+const ROCK_HOOK: Phrase = [
+  [[0, 71, 3], [3, 71, 1], [4, 74, 3], [8, 76, 5], [14, 74, 2]],
+  [[0, 72, 5], [6, 71, 2], [8, 67, 4], [12, 64, 3]],
+  [[0, 67, 2], [2, 69, 2], [4, 71, 5], [10, 74, 2], [12, 71, 3]],
+  [[0, 69, 6], [8, 66, 2], [10, 69, 2], [12, 74, 3]],
+  [[0, 76, 4], [4, 74, 2], [6, 71, 4], [12, 67, 3]],
+  [[0, 69, 2], [2, 71, 2], [4, 72, 6], [10, 76, 4]],
+  [[0, 74, 5], [6, 72, 2], [8, 71, 3], [12, 69, 3]],
+  [[0, 66, 3], [4, 69, 3], [8, 74, 5], [14, 78, 2]],
+];
+const LAMENT: Phrase = [
+  [[0, 69, 8], [8, 70, 2], [10, 69, 2]],
+  [[0, 65, 6], [6, 62, 5]],
+  [[0, 64, 4], [4, 65, 2], [6, 67, 4], [10, 70, 2]],
+  [[0, 69, 6], [6, 64, 4], [10, 61, 2]],
+  [[0, 62, 4], [4, 69, 2], [6, 74, 6]],
+  [[0, 72, 4], [4, 70, 2], [6, 69, 5]],
+  [[0, 67, 6], [6, 65, 3], [10, 64, 2]],
+  [[0, 61, 8], [8, 64, 2], [10, 67, 2]],
+];
+const WALTZ: Phrase = [
+  [[0, 72, 5], [6, 73, 1], [7, 72, 1], [8, 67, 3]],
+  [[2, 66, 2], [4, 67, 5], [10, 71, 2]],
+  [[0, 70, 3], [4, 73, 3], [8, 76, 3]],
+  [[0, 75, 7], [8, 74, 1], [9, 75, 1], [10, 74, 2]],
+  [[0, 68, 5], [6, 67, 2], [8, 66, 3]],
+  [[2, 65, 2], [4, 68, 3], [8, 71, 3]],
+  [[0, 74, 4], [4, 75, 2], [6, 74, 2], [8, 73, 3]],
+  [[0, 71, 6], [8, 65, 1], [9, 66, 1], [10, 67, 1]],
+];
+const FANFARE: Phrase = [
+  [[0, 48, 3], [4, 55, 6], [10, 60, 2], [12, 63, 4]],
+  [[0, 62, 9], [10, 58, 2], [12, 55, 4]],
+  [[0, 56, 3], [4, 60, 6], [10, 63, 2], [12, 68, 4]],
+  [[0, 67, 10], [12, 62, 3]],
+  [[0, 60, 3], [4, 67, 6], [10, 72, 2], [12, 70, 4]],
+  [[0, 68, 6], [6, 65, 2], [8, 60, 7]],
+  [[0, 58, 4], [4, 62, 4], [8, 65, 6]],
+  [[0, 67, 6], [6, 62, 2], [8, 59, 5], [14, 55, 2]],
 ];
 
-/** 32 步低声部五声衬底（每 4 步一换） */
-const BGM_BASS: readonly number[] = [
-  PENTATONIC_SCALE.C3,
-  0,
-  0,
-  0,
-  PENTATONIC_SCALE.G3,
-  0,
-  0,
-  0,
-  PENTATONIC_SCALE.A3,
-  0,
-  0,
-  0,
-  PENTATONIC_SCALE.G3,
-  0,
-  PENTATONIC_SCALE.A3,
-  0,
+// 谐波幅值从基频起算；合唱强调元音共振峰，管风琴用八度与泛音音栓。
+const TIMBRES = {
+  guitar: { harmonics: [1, .45, .32, .2, .16, .12], attack: .004, release: .045, vibrato: 0, pan: -.28 },
+  bass:   { harmonics: [1, .36, .12, .08], attack: .005, release: .04, vibrato: 0, pan: 0 },
+  lead:   { harmonics: [1, .25, .42, .08, .16, .04, .08], attack: .01, release: .09, vibrato: 7, pan: .22 },
+  violin: { harmonics: [1, .62, .4, .21, .26, .11, .1, .07, .04], attack: .072, release: .16, vibrato: 13, pan: -.34 },
+  cello:  { harmonics: [.86, 1, .52, .36, .15, .1, .13, .09], attack: .045, release: .13, vibrato: 6, pan: -.1 },
+  pizz:   { harmonics: [1, .46, .21, .06, .12], attack: .004, release: 0, vibrato: 0, pan: .38 },
+  choir:  { harmonics: [.95, .34, .73, .9, .27, .08, .04, .1, .17], attack: .24, release: .38, vibrato: 9, pan: .24 },
+  ghost:  { harmonics: [1, .08, .26, .13, .08], attack: .038, release: .14, vibrato: 36, pan: .46 },
+  brass:  { harmonics: [.84, 1, .86, .61, .42, .32, .19, .13, .09, .05], attack: .065, release: .12, vibrato: 4, pan: .17 },
+  organ:  { harmonics: [1, .72, .25, .48, .04, .16, 0, .22], attack: .02, release: .28, vibrato: 0, pan: 0 },
+};
+type Instrument = keyof typeof TIMBRES;
 
-  PENTATONIC_SCALE.C3,
-  0,
-  0,
-  0,
-  PENTATONIC_SCALE.A3,
-  0,
-  0,
-  0,
-  PENTATONIC_SCALE.G3,
-  0,
-  0,
-  0,
-  PENTATONIC_SCALE.C3,
-  0,
-  PENTATONIC_SCALE.G3,
-  0,
-];
+/** 一首曲子独占一条总线。文件和合成共用淡变、暂停、设置增益，均不经过音效总线。 */
+class BgmPart {
+  private readonly output: GainNode;
+  private readonly synth: GainNode;
+  private readonly buses = new Map<Instrument, { wave: PeriodicWave; input: AudioNode }>();
+  private readonly nodes: AudioNode[] = [];
+  private readonly voices = new Map<AudioScheduledSourceNode, () => void>();
+  private media: HTMLAudioElement | null = null;
+  private fileGain: GainNode | null = null;
+  private fileSource: MediaElementAudioSourceNode | null = null;
+  private synthUntil = Infinity;
+  private step = 0;
+  private nextTime: number;
+  public retireAt = Infinity;
+
+  constructor(
+    private readonly ctx: AudioContext,
+    dest: AudioNode,
+    private readonly noise: AudioBuffer,
+    private readonly track: BgmTrackId,
+    public intensity: BgmIntensity,
+  ) {
+    this.output = ctx.createGain();
+    this.output.gain.value = 0;
+    this.output.connect(dest);
+    this.synth = ctx.createGain();
+    this.synth.connect(this.output);
+    this.nextTime = ctx.currentTime + 0.02;
+    const path = PUBLIC_AUDIO_SLOTS[track];
+    if (AVAILABLE_AUDIO_FILES[path.slice(path.lastIndexOf('/') + 1)] === true) {
+      this.openFile(import.meta.env.BASE_URL + path);
+    }
+  }
+
+  // 缓冲期间先奏合成版。只有真实 playing 才交棒，卡顿或解码失败则交还合成器。
+  private openFile(url: string): void {
+    try {
+      const audio = new Audio();
+      this.media = audio;
+      audio.loop = true;
+      this.fileGain = this.ctx.createGain();
+      this.fileGain.gain.value = 0;
+      this.fileGain.connect(this.output);
+      this.fileSource = this.ctx.createMediaElementSource(audio);
+      this.fileSource.connect(this.fileGain);
+      audio.onplaying = () => this.blendFile(true);
+      audio.onwaiting = () => this.blendFile(false);
+      audio.onerror = () => this.closeFile();
+      audio.src = url;
+      void audio.play().catch(() => this.closeFile());
+    } catch {
+      this.closeFile();
+    }
+  }
+
+  private blendFile(playing: boolean): void {
+    if (!this.fileGain) return;
+    const now = this.ctx.currentTime;
+    const restart = !playing && now >= this.synthUntil;
+    this.synthUntil = playing ? now + 0.4 : Infinity;
+    if (restart) {
+      // 文件播放稳定后不再空跑合成。若中断，立刻从本小节强拍接回，避免等到下个长音。
+      this.step -= this.step % (4 * SCORE_CLOCK[this.track].beats);
+      this.nextTime = now + 0.005;
+      this.schedule(now, false);
+    }
+    this.synth.gain.setTargetAtTime(playing ? 0 : 1, now, 0.055);
+    this.fileGain.gain.setTargetAtTime(playing ? 1 : 0, now, 0.055);
+  }
+
+  private closeFile(fallback = true): void {
+    const audio = this.media;
+    if (!audio) return;
+    this.media = null;
+    if (fallback) this.blendFile(false);
+    this.fileSource?.disconnect();
+    this.fileGain?.disconnect();
+    this.fileSource = null;
+    this.fileGain = null;
+    audio.onplaying = audio.onwaiting = audio.onerror = null;
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+  }
+
+  public fade(active: boolean): void {
+    const now = this.ctx.currentTime;
+    this.retireAt = active ? Infinity : now + FADE_SECONDS;
+    // 快速 A → B → A 时从当前增益反向淡变，不重启乐句或复制播放器。
+    const gain = this.output.gain;
+    const level = gain.value;
+    gain.cancelScheduledValues(now);
+    gain.setValueAtTime(level, now);
+    gain.linearRampToValueAtTime(active ? 1 : 0, now + FADE_SECONDS);
+  }
+
+  public dispose(): void {
+    // 先切断总线，再取消包括 lookahead 在内的所有声源；过场不能等淡出。
+    this.output.disconnect();
+    this.closeFile(false);
+    for (const [source, cleanup] of this.voices) {
+      source.stop();
+      cleanup();
+    }
+    for (const node of this.nodes) node.disconnect();
+    this.buses.clear();
+    this.nodes.length = 0;
+    this.synth.disconnect();
+  }
+
+  public schedule(now: number, muted: boolean): void {
+    const clock = SCORE_CLOCK[this.track];
+    const d = 15 / clock.bpm[this.intensity - 1];
+    const barSteps = 4 * clock.beats;
+    if (this.nextTime < now) this.nextTime = now + 0.015;
+    while (this.nextTime < Math.min(now + 0.18, this.retireAt)) {
+      if (!muted && this.nextTime < this.synthUntil) {
+        const bar = Math.floor(this.step / barSteps);
+        const step = this.step % barSteps;
+        const t = this.nextTime;
+        switch (this.track) {
+          case 'normal': this.rock(bar, step, t, d); break;
+          case 'boss_samukai': this.requiem(bar, step, t, d); break;
+          case 'boss_pythor': this.darkWaltz(bar, step, t, d); break;
+          case 'boss_garmadon': this.march(bar, step, t, d); break;
+        }
+      }
+      this.step = (this.step + 1) % (16 * barSteps);
+      this.nextTime += d;
+    }
+  }
+
+  // 每种乐器只建一次音色和声像总线。强力和弦的根音和五度先混合，再一同过载。
+  private instrument(name: Instrument): { wave: PeriodicWave; input: AudioNode } {
+    const cached = this.buses.get(name);
+    if (cached) return cached;
+    const { harmonics, pan } = TIMBRES[name];
+    const wave = this.ctx.createPeriodicWave(
+      new Float32Array(harmonics.length + 1),
+      new Float32Array([0, ...harmonics]),
+    );
+    const stereo = this.ctx.createStereoPanner();
+    stereo.pan.value = pan;
+    stereo.connect(this.synth);
+    this.nodes.push(stereo);
+    let input: AudioNode = stereo;
+    if (name === 'guitar') {
+      const amp = this.ctx.createWaveShaper();
+      const drive = this.track === 'normal' ? 6 : 17;
+      amp.curve = Float32Array.from({ length: 1025 }, (_, i) => 0.21 * Math.tanh(drive * (i / 512 - 1)));
+      amp.oversample = '2x';
+      const cab = this.ctx.createBiquadFilter();
+      cab.type = 'lowpass';
+      cab.frequency.value = this.track === 'normal' ? 3400 : 4800;
+      amp.connect(cab).connect(stereo);
+      this.nodes.push(amp, cab);
+      input = amp;
+    }
+    const instrument = { wave, input };
+    this.buses.set(name, instrument);
+    return instrument;
+  }
+
+  private voice(
+    source: AudioScheduledSourceNode, dest: AudioNode, t: number, length: number,
+    volume: number, attack: number, release = 0, filter?: BiquadFilterNode,
+  ): void {
+    const env = this.ctx.createGain();
+    const end = t + length;
+    env.gain.setValueAtTime(0, t);
+    env.gain.linearRampToValueAtTime(volume, t + Math.min(attack, length * 0.5));
+    if (release > 0) env.gain.linearRampToValueAtTime(volume * 0.74, end);
+    env.gain.exponentialRampToValueAtTime(0.0001, end + release);
+    if (filter) source.connect(filter).connect(env);
+    else source.connect(env);
+    env.connect(dest);
+    const cleanup = (): void => {
+      source.onended = null;
+      source.disconnect();
+      filter?.disconnect();
+      env.disconnect();
+      this.voices.delete(source);
+    };
+    this.voices.set(source, cleanup);
+    source.onended = cleanup;
+    source.start(t);
+    source.stop(end + release + 0.005);
+  }
+
+  private note(name: Instrument, key: number, t: number, length: number, volume: number, cents = 0): void {
+    const { wave, input } = this.instrument(name);
+    const { attack, release, vibrato } = TIMBRES[name];
+    const osc = this.ctx.createOscillator();
+    osc.setPeriodicWave(wave);
+    const hz = 440 * 2 ** ((key - 69) / 12);
+    osc.frequency.value = hz;
+    osc.detune.value = cents;
+    if (vibrato && length > 0.18) {
+      const speed = name === 'ghost' ? 7.2 : 5.3;
+      const curve = Float32Array.from({ length: Math.ceil(80 * length) }, (_, i) =>
+        cents + vibrato * Math.sin(i * speed * Math.PI / 40) * Math.min(1, i / 14));
+      osc.detune.setValueCurveAtTime(curve, t, length);
+    }
+    let filter: BiquadFilterNode | undefined;
+    if (name === 'brass') {
+      filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(hz * 1.6, t);
+      filter.frequency.exponentialRampToValueAtTime(hz * 9, t + length * 0.7);
+    }
+    // 圆舞曲铜管随滤波器一起渐强，行进曲号角则要有清晰起音。
+    const onset = name === 'brass' && this.track === 'boss_pythor' ? length * 0.5 : attack;
+    this.voice(osc, input, t, length, volume, onset, release, filter);
+  }
+
+  private hiss(t: number, hz: number, length: number, volume: number): void {
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noise;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = hz >= 5000 ? 'highpass' : 'bandpass';
+    filter.frequency.value = hz;
+    this.voice(src, this.synth, t, length, volume, 0.003, 0, filter);
+  }
+
+  private drum(t: number, hz: number, length: number, volume: number): void {
+    const skin = this.ctx.createOscillator();
+    skin.frequency.setValueAtTime(hz * 2.7, t);
+    skin.frequency.exponentialRampToValueAtTime(hz, t + 0.05);
+    this.voice(skin, this.synth, t, length, volume, 0.004);
+    this.hiss(t, hz * 16, 0.09, volume * 0.55);
+  }
+
+  // Em 流行朋克，前八小节切分闷音，后八小节打开和弦让高音副歌接管。
+  private rock(bar: number, s: number, t: number, d: number): void {
+    const chorus = bar >= 8;
+    const i = bar % 8;
+    const root = [40, 36, 43, 38][i % 4];
+    const riff = chorus ? [0, 3, 6, 10, 12, 14] : [0, 2, 3, 6, 8, 10, 11, 14];
+    if (riff.includes(s)) {
+      const open = s === 0 || s === 6 || (chorus && s === 12);
+      const len = d * (open ? (chorus ? 2.8 : 1.85) : 0.78);
+      const key = root + (s === 14 && i % 2 === 1 ? 2 : 0);
+      this.note('guitar', key, t, len, open ? .26 : .17);
+      this.note('guitar', key + 7, t + .006, len, .19, 4);
+      if (open) this.note('guitar', key + 12, t + .012, len, .11, -5);
+    }
+    if (s % 2 === 0) {
+      const walk = [0, 0, 7, 0, 12, 0, 7, i % 2 ? 2 : 7];
+      this.note('bass', root - 12 + walk[s / 2], t, d * 1.75, .28);
+      this.hiss(t, 7600, s === 14 ? .23 : .065, s % 4 ? .085 : .13);
+    }
+    if ([0, 6, 8, 11].includes(s) || (chorus && s === 2)) this.drum(t, 49, .32, .56);
+    if (s === 4 || s === 12 || (i % 4 === 3 && s >= 13)) {
+      this.drum(t, 172, .16, .26);
+      this.hiss(t, 2300, .26, .43);
+    }
+    if (s === 0 && i % 4 === 0) this.hiss(t, 5200, .84, .24);
+    for (const [start, key, beats] of ROCK_HOOK[i]) {
+      if (s !== start || (!chorus && i % 2 === 0 && s >= 8)) continue;
+      this.note('lead', key - (chorus ? 0 : 12), t, beats * d * .9, chorus ? .17 : .12);
+      if (chorus && beats >= 4) this.note('lead', key - 12, t, beats * d * .92, .085, -7);
+    }
+  }
+
+  // D 小调 6/8：低弦与合唱长呼吸，P2 改为每半小节应答，P3 三步一呼。
+  private requiem(bar: number, s: number, t: number, d: number): void {
+    const i = bar % 8;
+    const root = [38, 34, 36, 33, 38, 34, 31, 33][i];
+    const third = i === 0 || i === 4 || i === 6 ? 3 : 4;
+    const p = this.intensity;
+    const pulse = p === 1 ? 12 : p === 2 ? 6 : 3;
+    if (s % pulse === 0) {
+      for (const interval of [12, 12 + third, 19]) {
+        this.note('choir', root + interval, t, d * pulse * .84, .082 + .012 * p, interval === 12 ? -6 : 5);
+      }
+      if (p === 3) this.note('choir', root + 24, t, 2.4 * d, .075);
+    }
+    if (s % 6 === 0) this.note('cello', root + (s ? 7 : 0), t, 5.7 * d, .22);
+    if (s % 2 === 0) {
+      const arp = [0, 7, 12 + third, 12, 7, 12 + third];
+      this.note('pizz', root + 12 + arp[s / 2], t, 2 * d, s % 6 ? .15 : .2);
+    }
+    for (const [start, key, beats] of LAMENT[i]) {
+      if (s !== start) continue;
+      this.note('violin', key, t, beats * d, .23, -4);
+      if (bar >= 8 || p >= 2) this.note('violin', key - 12, t + .014, beats * d, .125, 6);
+    }
+    if (p >= 2 && (p === 3 || s % 2 === 0)) {
+      const run = [0, 7, 12, 12 + third, 12, 7];
+      this.note('violin', root + 24 + run[(p === 3 ? s : s / 2) % 6], t, (p === 3 ? 1 : 2) * d, .105);
+    }
+    if (s === 0 || s === 6 || (p >= 2 && (s === 4 || s === 10)) || (p === 3 && s % 3 === 2)) {
+      this.drum(t, s % 6 ? 91 : 55, .56, s % 6 ? .27 : .49);
+    }
+    if (p === 3 && s % 3 === 0) this.hiss(t, 1250, .33, .26);
+  }
+
+  // 半音下行的 3/4 暗黑圆舞曲：第二拍拖后，第三拍抢前，强拍低弦、弱拍错调双音。
+  private darkWaltz(bar: number, s: number, t: number, d: number): void {
+    const i = bar % 8;
+    const root = [36, 35, 34, 33, 32, 29, 30, 31][i];
+    const p = this.intensity;
+    const sway = t + (s === 4 ? .45 * d : s === 8 ? -.22 * d : 0);
+    if (s === 0) {
+      this.note('cello', root, t, 11.8 * d, .35, -9);
+      this.note('cello', root + 12, t, 8 * d, .12, 9);
+      this.drum(t, 57, .65, .39);
+    }
+    if (s === 4 || s === 8) {
+      this.note('violin', root + 15, sway, 2 * d, .16, -11 * p);
+      this.note('violin', root + (s === 4 ? 19 : 18), sway, 2 * d, .14, 13 * p);
+      this.hiss(sway, 4900, .19, .16);
+    }
+    for (const [start, key, beats] of WALTZ[i]) {
+      if (s !== start) continue;
+      this.note('ghost', key, sway, beats * d, .18);
+      if (p >= 2) this.note('ghost', key - (s === 0 ? 11 : 12), sway, beats * d, .095, -17 * p);
+      if (p === 3 || (i % 4 === 3 && s >= 8)) this.note('guitar', key + 12, sway, d * .9, .065, 24);
+    }
+    if (s === 4 && (i % 2 || p >= 2)) this.note('brass', root + 7, sway, 7 * d, .24, -13);
+    if (p >= 2 && s % 2 === 1) {
+      this.note('pizz', root + [12, 13, 19, 18, 13, 12][(s - 1) / 2], t, d * 1.45, .18);
+      this.drum(t, s % 3 ? 122 : 77, .19, .24);
+    }
+    if (p === 3 && (s % 2 === 0 || s >= 9)) {
+      this.hiss(t, s % 4 ? 1950 : 6400, .16, .31);
+      this.drum(t, 45, .28, .3);
+    }
+    if (bar >= 8 && s === 10) this.note('ghost', root + 37, t, 1.8 * d, .12, 19);
+  }
+
+  // C 小调 4/4 行进曲：持续管风琴音栓、附点铜管动机和弦乐齐奏。
+  private march(bar: number, s: number, t: number, d: number): void {
+    const i = bar % 8;
+    const root = [36, 34, 32, 31, 36, 29, 34, 31][i];
+    const third = i === 0 || i === 4 || i === 5 ? 3 : 4;
+    const p = this.intensity;
+    if (s === 0) {
+      for (const interval of [0, 7, 12, 12 + third]) {
+        this.note('organ', root + interval, t, 15.5 * d, interval ? .105 : .21);
+      }
+      if (bar >= 8) this.note('organ', root + 24, t, 15 * d, .095);
+      if (i % 2 === 0) this.hiss(t, 5350, .95, .28);
+    }
+    for (const [start, key, beats] of FANFARE[i]) {
+      if (s !== start) continue;
+      this.note('brass', key, t, beats * d * .88, .24);
+      this.note('violin', key, t + .012, beats * d, .17, -6);
+      this.note('cello', key - 12, t, beats * d, .16);
+      if (p >= 2) this.note('brass', key + 12, t, beats * d * .82, .13, 6);
+    }
+    if (p >= 2 && (p === 3 || s % 2 === 0)) {
+      const ostinato = [0, 7, 12, 7, 12 + third, 12, 7, 12];
+      this.note('violin', root + 12 + ostinato[(p === 3 ? s : s / 2) % 8], t, d * (p === 3 ? .8 : 1.45), .15);
+    }
+    if (s % 4 === 0 || s === 7 || s === 14 || (p >= 2 && s % 4 === 2)) {
+      this.drum(t, s % 8 ? 82 : 55, .78, s % 4 ? .26 : .55);
+    }
+    if (p === 3 && (s % 4 === 0 || s === 11 || s === 15)) {
+      this.drum(t, 37, 1.1, .44);
+      this.hiss(t, 460, .57, .32);
+    }
+  }
+}
 
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private sfxGain: GainNode | null = null;
   private bgmGain: GainNode | null = null;
+  private bgmCompressor: DynamicsCompressorNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
 
   private sfxVolume = 0.7;
   private bgmVolume = 0.45;
   private paused = false;
-  private bgmRunning = false;
+  private bgmTrack: BgmTrackId = 'normal';
+  private bgmIntensity: BgmIntensity = 1;
+  private readonly parts = new Map<BgmTrackId, BgmPart>();
   private bgmTimerId: number | null = null;
-  private bgmStep = 0;
-  private nextNoteTime = 0;
 
   private lowHpWarningActive = false;
   private lowHpTimerId: number | null = null;
@@ -162,24 +535,46 @@ export class SoundEngine {
     }
   }
 
-  /** 启动东方五声音阶程序化 BGM */
-  public startBgm(): void {
-    if (this.disposed || this.bgmRunning) return;
-    this.bgmRunning = true;
-    const ctx = this.ensureContext();
-    if (ctx) {
-      this.nextNoteTime = ctx.currentTime + 0.05;
+  /** 只选曲，不隐式开播；同曲换阶段保留当前小节和已发声的长音。 */
+  public setBgmTrack(track: BgmTrackId, intensity: BgmIntensity = 1): void {
+    if (this.disposed) return;
+    if (track === this.bgmTrack) {
+      if (this.bgmIntensity === intensity) return;
+      this.bgmIntensity = intensity;
+      const part = this.parts.get(track);
+      if (part) part.intensity = intensity;
+      return;
     }
-    this.bgmTimerId = window.setInterval(() => this.scheduleBgmLookahead(), 50);
+    this.parts.get(this.bgmTrack)?.fade(false);
+    this.bgmTrack = track;
+    this.bgmIntensity = intensity;
+    if (this.bgmTimerId !== null) this.activateTrack();
   }
 
-  /** 停止 BGM */
+  public startBgm(): void {
+    if (this.disposed || this.bgmTimerId !== null) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    // BGM 单独压缩，硬停时可连同压缩器内部的预读缓存一起切掉，不截断 SFX。
+    this.bgmCompressor = this.createCompressor(ctx);
+    this.bgmGain = ctx.createGain();
+    this.bgmGain.gain.value = this.getEffectiveBgmVolume();
+    this.bgmGain.connect(this.bgmCompressor);
+    this.activateTrack();
+    this.bgmTimerId = window.setInterval(() => this.scheduleBgmLookahead(), 40);
+  }
+
   public stopBgm(): void {
-    this.bgmRunning = false;
     if (this.bgmTimerId !== null) {
       window.clearInterval(this.bgmTimerId);
       this.bgmTimerId = null;
     }
+    this.bgmCompressor?.disconnect();
+    this.bgmGain?.disconnect();
+    this.bgmCompressor = null;
+    this.bgmGain = null;
+    for (const part of this.parts.values()) part.dispose();
+    this.parts.clear();
   }
 
   /** 播放指定程序化音效 */
@@ -352,7 +747,6 @@ export class SoundEngine {
     }
     this.compressor = null;
     this.sfxGain = null;
-    this.bgmGain = null;
     this.noiseBuffer = null;
   }
 
@@ -368,21 +762,11 @@ export class SoundEngine {
       if (!AudioCtor) return null;
       try {
         this.ctx = new AudioCtor();
-        this.compressor = this.ctx.createDynamicsCompressor();
-        this.compressor.threshold.value = -16;
-        this.compressor.knee.value = 18;
-        this.compressor.ratio.value = 6;
-        this.compressor.attack.value = 0.005;
-        this.compressor.release.value = 0.12;
-        this.compressor.connect(this.ctx.destination);
+        this.compressor = this.createCompressor(this.ctx);
 
         this.sfxGain = this.ctx.createGain();
         this.sfxGain.gain.value = this.sfxVolume;
         this.sfxGain.connect(this.compressor);
-
-        this.bgmGain = this.ctx.createGain();
-        this.bgmGain.gain.value = this.getEffectiveBgmVolume();
-        this.bgmGain.connect(this.compressor);
 
         this.noiseBuffer = this.createNoiseBuffer(this.ctx);
       } catch {
@@ -393,6 +777,17 @@ export class SoundEngine {
       void this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  private createCompressor(ctx: AudioContext): DynamicsCompressorNode {
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = -16;
+    compressor.knee.value = 18;
+    compressor.ratio.value = 6;
+    compressor.attack.value = 0.005;
+    compressor.release.value = 0.12;
+    compressor.connect(ctx.destination);
+    return compressor;
   }
 
   private getEffectiveBgmVolume(): number {
@@ -440,107 +835,32 @@ export class SoundEngine {
   }
 
   // ------------------------------------------------------------
-  // 内部：BGM 调度（130 BPM 东方五声音阶古风战曲）
+  // 所有在淡变中的曲目共用一个定时器；以音频时钟而非页面定时器计时。
   // ------------------------------------------------------------
 
+  private activateTrack(): void {
+    if (!this.ctx || !this.bgmGain || !this.noiseBuffer) return;
+    let part = this.parts.get(this.bgmTrack);
+    if (!part) {
+      part = new BgmPart(this.ctx, this.bgmGain, this.noiseBuffer, this.bgmTrack, this.bgmIntensity);
+      this.parts.set(this.bgmTrack, part);
+    }
+    part.intensity = this.bgmIntensity;
+    part.fade(true);
+    this.scheduleBgmLookahead();
+  }
+
   private scheduleBgmLookahead(): void {
-    if (!this.bgmRunning || this.disposed) return;
-    const ctx = this.ctx;
-    if (!ctx || ctx.state !== 'running' || !this.bgmGain) return;
-    if (this.bgmVolume <= 0.005) return;
-
-    const stepDur = 0.145; // 约 103~105 BPM 十六分/八分律动，沉稳有力
-    const lookahead = 0.18;
-
-    if (this.nextNoteTime < ctx.currentTime) {
-      this.nextNoteTime = ctx.currentTime + 0.03;
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    for (const [id, part] of this.parts) {
+      if (now >= part.retireAt || (this.ctx.state !== 'running' && id !== this.bgmTrack)) {
+        part.dispose();
+        this.parts.delete(id);
+      } else if (this.ctx.state === 'running') {
+        part.schedule(now, this.bgmVolume <= 0.005);
+      }
     }
-
-    while (this.nextNoteTime < ctx.currentTime + lookahead) {
-      this.scheduleBgmStep(ctx, this.bgmStep, this.nextNoteTime);
-      this.nextNoteTime += stepDur;
-      this.bgmStep = (this.bgmStep + 1) % BGM_MELODY.length;
-    }
-  }
-
-  private scheduleBgmStep(ctx: AudioContext, step: number, time: number): void {
-    if (!this.bgmGain) return;
-
-    // 1. 古风弹拨主旋律（古筝/琵琶质感）
-    const melodyFreq = BGM_MELODY[step];
-    if (melodyFreq > 0) {
-      this.playPluckNote(ctx, this.bgmGain, melodyFreq, time, 0.24, 0.26);
-    }
-
-    // 2. 低音五声衬底
-    const bassFreq = BGM_BASS[step];
-    if (bassFreq > 0) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(bassFreq, time);
-      gain.gain.setValueAtTime(0.001, time);
-      gain.gain.linearRampToValueAtTime(0.22, time + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.001, time + 0.55);
-      osc.connect(gain);
-      gain.connect(this.bgmGain);
-      osc.start(time);
-      osc.stop(time + 0.58);
-    }
-
-    // 3. 战鼓与木鱼节拍
-    const beatInBar = step % 8;
-    if (beatInBar === 0) {
-      // 大鼓重拍
-      this.playTaikoHit(ctx, this.bgmGain, time, 0.28, 105, 42);
-    } else if (beatInBar === 4) {
-      // 次重拍
-      this.playTaikoHit(ctx, this.bgmGain, time, 0.18, 92, 46);
-    } else if (beatInBar === 2 || beatInBar === 6) {
-      // 木鱼清脆叩击
-      this.playWoodblock(ctx, this.bgmGain, time, beatInBar === 2 ? 780 : 940, 0.11);
-    }
-  }
-
-  private playPluckNote(
-    ctx: AudioContext,
-    dest: AudioNode,
-    freq: number,
-    time: number,
-    duration: number,
-    volume: number
-  ): void {
-    const osc1 = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
-
-    osc1.type = 'triangle';
-    osc1.frequency.setValueAtTime(freq, time);
-    osc2.type = 'sine';
-    osc2.frequency.setValueAtTime(freq * 2, time);
-
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(freq * 4.5, time);
-    filter.frequency.exponentialRampToValueAtTime(freq * 1.4, time + duration);
-
-    gain.gain.setValueAtTime(0.001, time);
-    gain.gain.linearRampToValueAtTime(volume, time + 0.01);
-    gain.gain.exponentialRampToValueAtTime(0.001, time + duration);
-
-    const osc2Gain = ctx.createGain();
-    osc2Gain.gain.value = 0.25;
-
-    osc1.connect(filter);
-    osc2.connect(osc2Gain);
-    osc2Gain.connect(filter);
-    filter.connect(gain);
-    gain.connect(dest);
-
-    osc1.start(time);
-    osc2.start(time);
-    osc1.stop(time + duration + 0.02);
-    osc2.stop(time + duration + 0.02);
   }
 
   private playTaikoHit(
@@ -565,29 +885,6 @@ export class SoundEngine {
     gain.connect(dest);
     osc.start(time);
     osc.stop(time + 0.24);
-  }
-
-  private playWoodblock(
-    ctx: AudioContext,
-    dest: AudioNode,
-    time: number,
-    freq: number,
-    volume: number
-  ): void {
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq, time);
-    osc.frequency.exponentialRampToValueAtTime(freq * 0.85, time + 0.045);
-
-    gain.gain.setValueAtTime(0.001, time);
-    gain.gain.linearRampToValueAtTime(volume, time + 0.003);
-    gain.gain.exponentialRampToValueAtTime(0.001, time + 0.06);
-
-    osc.connect(gain);
-    gain.connect(dest);
-    osc.start(time);
-    osc.stop(time + 0.07);
   }
 
   // ------------------------------------------------------------

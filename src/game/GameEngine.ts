@@ -452,9 +452,32 @@ export class GameEngine {
     this.inputManager.setInGame(true);
     this.soundEngine.setLowHpWarning(false);
     this.soundEngine.setPaused(false);
+    this.soundEngine.setBgmTrack('normal', 1);
     this.soundEngine.startBgm();
     this.showBanner(startBanner.text, startBanner.color);
     this.syncHudSnapshot();
+  }
+
+  /** 与 HUD 的最高血量优先不同，配乐跟随最后登场且仍存活的 Boss。 */
+  private syncBattleBgm(): void {
+    if (this.phase !== 'playing' && this.phase !== 'support_pick') return;
+    const enemies = this.enemyManager.enemies;
+    // 敌人按生成顺序追加，清理阵亡单位时保持相对顺序。
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      const boss = enemies[i];
+      if (!boss.isBoss || boss.hp <= 0) continue;
+      const kind = boss.kind;
+      if (kind !== 'boss_samukai' && kind !== 'boss_pythor' && kind !== 'boss_garmadon') continue;
+
+      // 萨穆凯仅更新 AI 内部阶段，transformStage 会停在初始值 1。
+      const hp = boss.hp / Math.max(1, boss.maxHp);
+      const hpStage = hp <= 0.35 ? 3 : hp <= 0.7 ? 2 : 1;
+      const stage = boss.transformStage;
+      const intensity = !stage || (kind === 'boss_samukai' && stage === 1) ? hpStage : stage;
+      this.soundEngine.setBgmTrack(kind, intensity);
+      return;
+    }
+    this.soundEngine.setBgmTrack('normal', 1);
   }
 
   private returnToMenu(): void {
@@ -462,6 +485,7 @@ export class GameEngine {
     this.devStudio.exit();
     this.clearRunEntities();
     this.phase = 'menu';
+    this.soundEngine.stopBgm();
     this.inputManager.setInGame(false);
     this.soundEngine.setLowHpWarning(false);
     this.soundEngine.setPaused(true);
@@ -575,6 +599,7 @@ export class GameEngine {
     }
 
     this.phase = victory ? 'victory' : 'gameover';
+    this.soundEngine.stopBgm();
     this.inputManager.setInGame(false);
     this.soundEngine.setLowHpWarning(false);
     this.soundEngine.setPaused(true);
@@ -773,6 +798,7 @@ export class GameEngine {
     if (!this.devModeEnabled) return;
     this.clearRunEntities();
     this.phase = 'dev_studio';
+    this.soundEngine.stopBgm();
     this.inputManager.setInGame(false);
     this.soundEngine.setLowHpWarning(false);
     this.soundEngine.setPaused(true);
@@ -861,6 +887,7 @@ export class GameEngine {
           this.phase = 'playing';
           this.inputManager.setInGame(true);
           this.soundEngine.setPaused(false);
+          this.syncBattleBgm();
           this.soundEngine.startBgm();
           if (this.cinematicAfterBanner) {
             this.showBanner(
@@ -903,6 +930,7 @@ export class GameEngine {
     if (this.saveData.settings.cinematicsEnabled) {
       this.triggerBossIntroCinematic(boss);
     } else {
+      this.syncBattleBgm();
       this.showBanner(`🛠️ 调试召唤：${BOSSES[bossKind].name}`, '#c084fc');
     }
   }
@@ -1091,6 +1119,7 @@ export class GameEngine {
     // 形态变换 1.25s 全局短暂时停（冻结小怪/弹幕/计时，双方无敌 + 镜头聚焦特写）
     if (this.bossTransformFreeze) {
       this.stepBossTransformFreeze(dt);
+      this.syncBattleBgm();
       return;
     }
 
@@ -1245,6 +1274,7 @@ export class GameEngine {
 
     // 6. 地面掉落物磁吸与经验/Studs 拾取
     this.updatePickups(dt);
+    this.syncBattleBgm();
 
     // 7. 3D 实体同步：玩家、敌人、第5格援护、飞行投射物、古镇世界与粒子特效
     this.syncPlayerRig(dt);

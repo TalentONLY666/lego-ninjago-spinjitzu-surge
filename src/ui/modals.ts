@@ -586,7 +586,7 @@ export class GameModalsView {
             <div class="setting-row">
               <div>
                 <div style="font-weight:800;">背景音乐音量 (BGM)</div>
-                <div style="font-size:11px;color:var(--text-dim);">东方五声音阶古风战曲</div>
+                <div style="font-size:11px;color:var(--text-dim);">忍者摇滚主题曲与 Boss 战专属史诗配乐</div>
               </div>
               <div style="display:flex;align-items:center;gap:8px;">
                 <input type="range" class="setting-range" min="0" max="1" step="0.05" value="${s.bgmVolume}" data-set="bgmVolume" />
